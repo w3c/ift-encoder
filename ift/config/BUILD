@@ -189,10 +189,14 @@ cc_test(
     srcs = [
         "config_compiler_test.cc",
     ],
+    data = [
+        "//ift/common:testdata",
+    ],
     deps = [
         ":config_compiler",
         ":segmentation_plan_cc_proto",
         "//ift/common",
+        "//ift/common:test_font_loader",
         "//ift/encoder",
         "@abseil-cpp//absl/status",
         "@googletest//:gtest",
