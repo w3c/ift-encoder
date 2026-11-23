@@ -42,7 +42,8 @@ class DependencyClosure {
   //
   // The immutable version drops internal caches used to support mutation and can
   // use significantly less memory as a result. Calling any mutation method
-  // (SegmentsMerged, SegmentsReset) returns FailedPreconditionError.
+  // (SegmentsMerged, SegmentsReset, SegmentsClearedToInitFont) returns
+  // FailedPreconditionError.
   static absl::StatusOr<std::unique_ptr<DependencyClosure>> CreateImmutable(
       const RequestedSegmentationInformation* segmentation_info,
       hb_face_t* face, const ift::common::DataFileResolver& resolver) {
@@ -99,11 +100,14 @@ class DependencyClosure {
 
   absl::Status SegmentsReset();
 
-  // Releases caches only needed for SegmentsReset() / non-disjoint updates.
-  // Disjoint SegmentsMerged() updates continue to work normally; calling
-  // SegmentsReset() or non-disjoint SegmentsMerged() afterwards returns
-  // FailedPreconditionError.
+  // Releases caches only needed for SegmentsReset(), SegmentsClearedToInitFont(),
+  // or non-disjoint updates. Disjoint SegmentsMerged() updates continue to work
+  // normally; calling SegmentsReset(), SegmentsClearedToInitFont(), or
+  // non-disjoint SegmentsMerged() afterwards returns FailedPreconditionError.
   void ReleaseInitFontCaches();
+
+  absl::Status SegmentsClearedToInitFont(
+      const ift::common::SegmentSet& cleared_segments);
 
   // The collection of SegmentsThatInteractWith(...) methods are used to
   // locate segments that have interactions with unicodes/features/glyphs.
@@ -221,6 +225,10 @@ class DependencyClosure {
       const common::SegmentSet& changed_segments, bool include_init_font);
   void UpdateNodeConditionsCache(segment_index_t base_segment,
                                  const common::SegmentSet& segments);
+  void UpdateNodeConditionInCache(dep_graph::Node node,
+                                  ConditionAndSegments& entry,
+                                  ActivationCondition new_condition,
+                                  common::SegmentSet new_interacting_segments);
 
   const RequestedSegmentationInformation* segmentation_info_;
   ift::common::hb_face_unique_ptr original_face_;
@@ -253,7 +261,7 @@ class DependencyClosure {
           dep_graph::Node, std::vector<dep_graph::EdgeConditionsCnf>>>>
       incoming_edges_cache_;
 
-  // Nodes belonging to the initial font, computed once on creation.
+  // Nodes belonging to the unsegmented initial font.
   absl::flat_hash_set<dep_graph::Node> init_font_nodes_;
 
   bool is_immutable_ = false;
