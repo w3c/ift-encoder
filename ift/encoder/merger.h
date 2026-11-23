@@ -231,6 +231,11 @@ class Merger {
     return segment_calculators_[profile_index].get();
   }
 
+  // Returns true if `segments` contains both at least one segment with
+  // exclusive glyphs and at least one segment without exclusive glyphs.
+  bool MixesExclusiveAndNonExclusiveSegments(
+      const ift::common::SegmentSet& segments) const;
+
  private:
   struct CachedAggregateProbability {
     double value = 0.0;
