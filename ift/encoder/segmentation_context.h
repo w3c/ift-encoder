@@ -50,7 +50,12 @@ namespace ift::encoder {
 // recompute the parts that change as a result of the changes in 1.
 class SegmentationContext {
  public:
-  static absl::StatusOr<SegmentationContext> Create(
+  SegmentationContext(const SegmentationContext&) = delete;
+  SegmentationContext& operator=(const SegmentationContext&) = delete;
+  SegmentationContext(SegmentationContext&&) = delete;
+  SegmentationContext& operator=(SegmentationContext&&) = delete;
+
+  static absl::StatusOr<std::shared_ptr<SegmentationContext>> Create(
       hb_face_t* face, const SubsetDefinition& initial_segment,
       const std::vector<Segment>& segments,
       ift::config::ConditionAnalysisMode condition_analysis_mode,
@@ -69,34 +74,35 @@ class SegmentationContext {
 
     bool exclude_empty_glyphs =
         (target_mode != config::UNICODE_RANGE) && !include_empty_glyphs;
-    SegmentationContext context(
+    std::shared_ptr<SegmentationContext> context(new SegmentationContext(
         face, condition_analysis_mode, brotli_quality, init_font_brotli_quality,
         std::move(closure_cache), std::move(segmentation_info),
-        std::move(resolver), target_mode, exclude_empty_glyphs);
+        std::move(resolver), target_mode, exclude_empty_glyphs));
 
-    TRYV(context.InitDependencyClosure());
+    TRYV(context->InitDependencyClosure());
     return context;
   }
 
-  absl::StatusOr<SegmentationContext> WithSameSettings() const {
+  absl::StatusOr<std::shared_ptr<SegmentationContext>> WithSameSettings()
+      const {
     std::unique_ptr<GlyphClosureCache> closure_cache =
         TRY(GlyphClosureCache::Create(original_face.get(), *resolver_));
 
     std::unique_ptr<RequestedSegmentationInformation> segmentation_info =
         TRY(RequestedSegmentationInformation::Create(
-            SegmentationInfo().Segments(), SegmentationInfo().InitFontSegment(),
-            *closure_cache));
+            SegmentationInfo().Segments().CopySegments(),
+            SegmentationInfo().InitFontSegment(), *closure_cache));
 
-    SegmentationContext context(
+    std::shared_ptr<SegmentationContext> context(new SegmentationContext(
         original_face.get(), condition_analysis_mode_, brotli_quality_,
         init_font_brotli_quality_, std::move(closure_cache),
         std::move(segmentation_info), resolver_, target_mode_,
         exclude_empty_glyphs_, estimated_compression_ratio_,
-        estimated_woff2_base_overhead_);
-    context.initial_glyph_probabilities_ = initial_glyph_probabilities_;
+        estimated_woff2_base_overhead_));
+    context->initial_glyph_probabilities_ = initial_glyph_probabilities_;
 
-    TRYV(context.InitDependencyClosure());
-    return std::move(context);
+    TRYV(context->InitDependencyClosure());
+    return context;
   }
 
   /*
@@ -105,7 +111,8 @@ class SegmentationContext {
    * This context will contain the initial groupings without doing any merging.
    * Useful for writing tests that require a initialized segmentation context.
    */
-  static absl::StatusOr<SegmentationContext> InitializeSegmentationContext(
+  static absl::StatusOr<std::shared_ptr<SegmentationContext>>
+  InitializeSegmentationContext(
       hb_face_t* face, SubsetDefinition initial_segment,
       std::vector<Segment> segments,
       ift::config::ConditionAnalysisMode condition_analysis_mode,
@@ -169,7 +176,7 @@ class SegmentationContext {
   // Caches the initial segmentation probabilities per glyph based on the
   // initial segment definitions and activation conditions.
   absl::Status CacheInitialGlyphProbabilities(
-      absl::Span<const freq::ProbabilityCalculator* const>
+      absl::Span<const std::shared_ptr<const freq::ProbabilityCalculator>>
           probability_calculators);
 
   const absl::flat_hash_map<glyph_id_t, double>& InitialGlyphProbabilities()

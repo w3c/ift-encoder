@@ -4,6 +4,7 @@
 #include <memory>
 #include <optional>
 
+#include "absl/status/status.h"
 #include "gtest/gtest.h"
 #include "ift/common/bazel_data_file_resolver.h"
 #include "ift/common/font_data.h"
@@ -133,14 +134,15 @@ TEST_F(CandidateMergeTest, AssessMerge_CostDeltas) {
       std::make_unique<freq::MockProbabilityCalculator>(segment_probabilities);
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   Merger merger = *Merger::New(
-      *context,
+      context,
       MergeStrategy::CostBased(
           ProbabilityProfile(std::move(probability_calculator)), 75, 4),
       all, all);
@@ -202,14 +204,15 @@ TEST_F(CandidateMergeTest, AssessMerge_WithBestCandidate) {
       std::make_unique<freq::MockProbabilityCalculator>(segment_probabilities);
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   Merger merger = *Merger::New(
-      *context,
+      context,
       MergeStrategy::CostBased(
           ProbabilityProfile(std::move(probability_calculator)), 75, 4),
       all, all);
@@ -262,14 +265,15 @@ TEST_F(CandidateMergeTest, AssessMerge_CostDeltas_Complex) {
   };
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   Merger merger = *Merger::New(
-      *context,
+      context,
       MergeStrategy::CostBased(
           *ProbabilityProfile::Unigram(std::move(frequencies)), 75, 4),
       all, all);
@@ -318,14 +322,15 @@ TEST_F(CandidateMergeTest, AssessMerge_CostDeltas_Complex_ModifiedConditions) {
       {{' ', ' '}, 100}, {{'a', 'a'}, 50}, {{'f', 'f'}, 75}, {{'i', 'i'}, 95}};
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   Merger merger = *Merger::New(
-      *context,
+      context,
       MergeStrategy::CostBased(
           *ProbabilityProfile::Unigram(std::move(frequencies)), 75, 4),
       all, all);
@@ -393,13 +398,14 @@ TEST_F(CandidateMergeTest, AssessMerge_CostDeltas_MultipleCalculators) {
       std::make_shared<MockProbabilityCalculator>(probabilities_2)));
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
-  Merger merger = *Merger::New(*context, strategy, all, all);
+  Merger merger = *Merger::New(context, strategy, all, all);
 
   MockPatchSizeCache* size_cache = new MockPatchSizeCache();
 
@@ -460,13 +466,14 @@ TEST_F(CandidateMergeTest, AssessMerge_CostDeltas_UnrelatedCalculator) {
       std::make_shared<MockProbabilityCalculator>(probabilities_2)));
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
-  Merger merger = *Merger::New(*context, strategy, all, all);
+  Merger merger = *Merger::New(context, strategy, all, all);
 
   MockPatchSizeCache* size_cache = new MockPatchSizeCache();
   size_cache->SetPatchSize({74}, 200);
@@ -531,14 +538,15 @@ TEST_F(CandidateMergeTest, AssessPatchMerge) {
       std::make_unique<freq::MockProbabilityCalculator>(segment_probabilities);
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   Merger merger = *Merger::New(
-      *context,
+      context,
       MergeStrategy::CostBased(
           ProbabilityProfile(std::move(probability_calculator)), 75, 1),
       all, all);
@@ -589,14 +597,15 @@ TEST_F(CandidateMergeTest, AssessPatchMerge_RequiresPatches) {
       std::make_unique<freq::MockProbabilityCalculator>(segment_probabilities);
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   Merger merger = *Merger::New(
-      *context,
+      context,
       MergeStrategy::CostBased(
           ProbabilityProfile(std::move(probability_calculator)), 75, 1),
       all, all);
@@ -634,14 +643,15 @@ TEST_F(CandidateMergeTest, AssessPatchMerge_NonDisjunctive) {
   MockPatchSizeCache* size_cache = new MockPatchSizeCache();
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   Merger merger = *Merger::New(
-      *context,
+      context,
       MergeStrategy::CostBased(
           ProbabilityProfile(std::move(probability_calculator)), 75, 1),
       all, all);
@@ -714,13 +724,14 @@ TEST_F(CandidateMergeTest, AssessPatchMerge_MultipleCalculators) {
   MockPatchSizeCache* size_cache = new MockPatchSizeCache();
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
-  Merger merger = *Merger::New(*context, strategy, all, all);
+  Merger merger = *Merger::New(context, strategy, all, all);
 
   glyph_id_t gid_B = *FontHelper::GetNominalGlyph(roboto.get(), 'B');
   size_cache->SetPatchSize({gid_B}, 200);
@@ -784,14 +795,15 @@ TEST_F(CandidateMergeTest, AssessPatchMerge_NonDisjunctive_WithSimplification) {
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY_WITH_SIMPLIFICATION,
                                   resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   Merger merger = *Merger::New(
-      *context,
+      context,
       MergeStrategy::CostBased(
           ProbabilityProfile(std::move(probability_calculator)), 75, 1),
       all, all);
@@ -862,14 +874,15 @@ TEST_F(CandidateMergeTest, ComputeInitFontCostDelta) {
       std::make_unique<freq::MockProbabilityCalculator>(segment_probabilities);
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {'a'}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   Merger merger = *Merger::New(
-      *context,
+      context,
       MergeStrategy::CostBased(
           ProbabilityProfile(std::move(probability_calculator)), 75, 4),
       all, all);
@@ -1006,14 +1019,15 @@ TEST_F(CandidateMergeTest, ComputeInitFontCostDelta_TracksSmallestDelta) {
       std::make_unique<freq::MockProbabilityCalculator>(segment_probabilities);
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {'a'}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   Merger merger = *Merger::New(
-      *context,
+      context,
       MergeStrategy::CostBased(
           ProbabilityProfile(std::move(probability_calculator)), 75, 4),
       all, all);
@@ -1072,14 +1086,15 @@ TEST_F(CandidateMergeTest, ComputeCostDelta_EarlyExitAndBoundary) {
       {{' ', ' '}, 100}, {{'a', 'a'}, 50}, {{'f', 'f'}, 75}, {{'i', 'i'}, 95}};
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   Merger merger = *Merger::New(
-      *context,
+      context,
       MergeStrategy::CostBased(
           *ProbabilityProfile::Unigram(std::move(frequencies)), 75, 4),
       all, all);
@@ -1146,14 +1161,15 @@ TEST_F(CandidateMergeTest, AssessMerge_Heuristic_NonExclusiveMaxPatchSize) {
   };
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   Merger merger =
-      *Merger::New(*context, MergeStrategy::Heuristic(100, 500), all, all);
+      *Merger::New(context, MergeStrategy::Heuristic(100, 500), all, all);
 
   MockPatchSizeCache* size_cache = new MockPatchSizeCache();
   size_cache->SetPatchSize({69, 77}, 300);
@@ -1199,14 +1215,15 @@ TEST_F(CandidateMergeTest,
   };
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   Merger merger =
-      *Merger::New(*context, MergeStrategy::Heuristic(100, 500), all, all);
+      *Merger::New(context, MergeStrategy::Heuristic(100, 500), all, all);
 
   MockPatchSizeCache* size_cache = new MockPatchSizeCache();
   size_cache->SetPatchSize({77, 80}, 600);
@@ -1256,14 +1273,15 @@ TEST_F(CandidateMergeTest, AssessMerge_CostDeltas_UnicodeRangeIgnoresNonExclusiv
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver,
                                   ift::config::UNICODE_RANGE);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver, ift::config::UNICODE_RANGE);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   Merger merger = *Merger::New(
-      *context,
+      context,
       MergeStrategy::CostBased(
           *ProbabilityProfile::Unigram(std::move(frequencies)), 75, 4),
       all, all);
@@ -1356,11 +1374,12 @@ TEST_F(CandidateMergeTest,
   };
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   GlyphSet g0 = context->glyph_groupings.ExclusiveGlyphs(0);
   GlyphSet g1 = context->glyph_groupings.ExclusiveGlyphs(1);
@@ -1422,7 +1441,7 @@ TEST_F(CandidateMergeTest,
   strategy.SetUsePatchMerges(true);
   strategy.SetOptimizationCutoffFraction(0.0);
 
-  Merger merger = *Merger::New(*context, strategy, all, all);
+  Merger merger = *Merger::New(context, strategy, all, all);
 
   // Step 1: Merges segments {0, 1} into segment 0.
   auto step1 = merger.TryNextMerge();
@@ -1479,11 +1498,12 @@ TEST_F(CandidateMergeTest,
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY_WITH_SIMPLIFICATION,
                                   resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   GlyphSet g0 = context->glyph_groupings.ExclusiveGlyphs(0);
   ASSERT_FALSE(g0.empty());
@@ -1536,7 +1556,7 @@ TEST_F(CandidateMergeTest,
   strategy.SetUsePatchMerges(true);
   strategy.SetOptimizationCutoffFraction(0.0);
 
-  Merger merger = *Merger::New(*context, strategy, all, all);
+  Merger merger = *Merger::New(context, strategy, all, all);
 
   // Step 1: Merges (s0 AND s1) with (s0 AND s2). Under
   // DEP_GRAPH_ONLY_WITH_SIMPLIFICATION, NonCompositeSuperset() simplifies
@@ -1575,17 +1595,18 @@ TEST_F(CandidateMergeTest, ComputeCostDelta_InertPairFastPathAndPreCheck) {
       {{' ', ' '}, 100}, {{'a', 'a'}, 80}, {{'b', 'b'}, 5}, {{'c', 'c'}, 75}};
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
   ASSERT_TRUE(context->InertSegments().contains(0));
   ASSERT_TRUE(context->InertSegments().contains(1));
   ASSERT_TRUE(context->InertSegments().contains(2));
 
   Merger merger = *Merger::New(
-      *context,
+      context,
       MergeStrategy::CostBased(
           *ProbabilityProfile::Unigram(std::move(frequencies)), 75, 4),
       all, all);
@@ -1673,14 +1694,15 @@ TEST_F(CandidateMergeTest,
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver,
                                   ift::config::UNICODE_RANGE);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver, ift::config::UNICODE_RANGE);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   Merger merger = *Merger::New(
-      *context,
+      context,
       MergeStrategy::CostBased(
           *ProbabilityProfile::Unigram(std::move(frequencies)), 75, 4),
       all, all);
@@ -1731,11 +1753,12 @@ TEST_F(CandidateMergeTest, AllPairsMerging_AvoidsSingleBaseGreedyTrap) {
   };
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   auto* size_cache = new MockPatchSizeCache();
   size_cache->SetPatchSize({69}, 200);
@@ -1749,7 +1772,7 @@ TEST_F(CandidateMergeTest, AllPairsMerging_AvoidsSingleBaseGreedyTrap) {
 
   auto calc = std::make_shared<MockProbabilityCalculator>(probabilities);
   Merger merger = *Merger::New(
-      *context, MergeStrategy::CostBased(ProbabilityProfile(calc), 75, 1), all,
+      context, MergeStrategy::CostBased(ProbabilityProfile(calc), 75, 1), all,
       all);
 
   while (true) {
@@ -1793,11 +1816,12 @@ TEST_F(CandidateMergeTest,
   };
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   auto* size_cache = new MockPatchSizeCache();
   size_cache->SetPatchSize({69}, 200);
@@ -1811,7 +1835,7 @@ TEST_F(CandidateMergeTest,
 
   auto calc = std::make_shared<MockProbabilityCalculator>(probabilities);
   Merger merger = *Merger::New(
-      *context, MergeStrategy::CostBased(ProbabilityProfile(calc), 75, 2), all,
+      context, MergeStrategy::CostBased(ProbabilityProfile(calc), 75, 2), all,
       all);
 
   // Step 1: Phase 1 finds no negative merges; Phase 2 forces {0, 1}.
@@ -1871,11 +1895,12 @@ TEST_F(CandidateMergeTest,
   };
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   // Glyphs: 'a'=69, 'b'=70, 'c'=71, 'd'=72, 'e'=73.
   auto* size_cache = new MockPatchSizeCache();
@@ -1907,7 +1932,7 @@ TEST_F(CandidateMergeTest,
 
   auto calc = std::make_shared<MockProbabilityCalculator>(probabilities);
   Merger merger = *Merger::New(
-      *context, MergeStrategy::CostBased(ProbabilityProfile(calc), 75, 2), all,
+      context, MergeStrategy::CostBased(ProbabilityProfile(calc), 75, 2), all,
       all);
 
   // Step 1 (Phase 1): {3, 4} merges into s3.
@@ -1974,11 +1999,12 @@ TEST_F(CandidateMergeTest, AllPairsMerging_ByteNormalization) {
   }
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   const auto& groupings = context->glyph_groupings;
   GlyphSet g0 = groupings.ExclusiveGlyphs(0);
@@ -2020,7 +2046,7 @@ TEST_F(CandidateMergeTest, AllPairsMerging_ByteNormalization) {
       ProbabilityProfile(std::make_shared<MockProbabilityCalculator>(probs)),
       75, 1);
 
-  Merger merger = *Merger::New(*context, strategy, all, all);
+  Merger merger = *Merger::New(context, strategy, all, all);
   std::vector<SegmentSet> merge_order;
   while (true) {
     auto modified = merger.TryNextMerge();
@@ -2054,14 +2080,15 @@ TEST_F(CandidateMergeTest, ComputeCostDelta_BestCaseSkipsUnchangedGlyphSetCondit
       {{' ', ' '}, 100}, {{'a', 'a'}, 50}, {{'f', 'f'}, 75}, {{'i', 'i'}, 95}};
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   Merger merger = *Merger::New(
-      *context,
+      context,
       MergeStrategy::CostBased(
           *ProbabilityProfile::Unigram(std::move(frequencies)), 75, 4),
       all, all);
@@ -2113,16 +2140,17 @@ TEST_F(CandidateMergeTest, ComputeCostDelta_SkipsUnchangedEffectiveConditions) {
       {{0x0107, 0x0107}, 95}};
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
   ASSERT_FALSE(context->InertSegments().contains(0));
   ASSERT_FALSE(context->InertSegments().contains(1));
 
   Merger merger = *Merger::New(
-      *context,
+      context,
       MergeStrategy::CostBased(
           *ProbabilityProfile::Unigram(std::move(frequencies)), 75, 4),
       all, all);
@@ -2188,14 +2216,15 @@ TEST_F(CandidateMergeTest,
       {{0x0107, 0x0107}, 95}};
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
 
   Merger merger = *Merger::New(
-      *context,
+      context,
       MergeStrategy::CostBased(
           *ProbabilityProfile::Unigram(std::move(frequencies)), 75, 4),
       all, all);
@@ -2272,16 +2301,17 @@ TEST_F(CandidateMergeTest,
   };
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-  auto context = SegmentationContext::InitializeSegmentationContext(
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
       roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
       segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
       resolver);
-  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
   ASSERT_TRUE(context->InertSegments().contains(0));
   ASSERT_TRUE(context->InertSegments().contains(1));
 
   Merger merger = *Merger::New(
-      *context,
+      context,
       MergeStrategy::CostBased(
           *ProbabilityProfile::Bigram(std::move(frequencies)), 75, 4),
       all, all);
@@ -2320,6 +2350,36 @@ TEST_F(CandidateMergeTest,
   auto cancelled =
       CandidateMerge::ComputeCostDelta<true>(merger, {0, 1}, -120.0);
   EXPECT_TRUE(absl::IsCancelled(cancelled.status()));
+}
+
+TEST_F(CandidateMergeTest, MergerNew_ValidationAndContextLifetime) {
+  auto null_context_merger =
+      Merger::New(nullptr, MergeStrategy::Heuristic(100), {}, {});
+  EXPECT_TRUE(absl::IsInvalidArgument(null_context_merger.status()));
+
+  std::vector<Segment> segments = {{{'a'}}, {{'b'}}};
+  UnicodeFrequencies frequencies{
+      {{' ', ' '}, 100}, {{'a', 'a'}, 60}, {{'b', 'b'}, 40}};
+
+  ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
+      roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
+      segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
+      resolver);
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
+
+  auto merger_or = Merger::New(
+      context,
+      MergeStrategy::CostBased(
+          *ProbabilityProfile::Unigram(std::move(frequencies)), 75, 4),
+      SegmentSet{0, 1}, SegmentSet{0, 1});
+  ASSERT_TRUE(merger_or.ok()) << merger_or.status();
+  Merger merger = std::move(*merger_or);
+
+  context.reset();
+  EXPECT_EQ(merger.Context().SegmentationInfo().Segments().size(), 2u);
+  EXPECT_NEAR(*merger.AggregateProbability(0), 0.6, 1e-12);
 }
 
 }  // namespace ift::encoder
