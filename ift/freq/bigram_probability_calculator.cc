@@ -2,27 +2,83 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
 
 #include "absl/container/btree_set.h"
 #include "absl/container/inlined_vector.h"
+#include "absl/status/statusor.h"
+#include "hb.h"
 #include "ift/common/int_set.h"
+#include "ift/common/try.h"
 #include "ift/encoder/segment.h"
+#include "ift/encoder/segment_list.h"
 #include "ift/encoder/subset_definition.h"
+#include "ift/encoder/types.h"
 #include "ift/freq/probability_bound.h"
+#include "ift/freq/probability_calculator.h"
+#include "ift/freq/segment_probability_cache.h"
 
 using absl::btree_set;
 using absl::InlinedVector;
+using absl::StatusOr;
 using ift::common::CodepointSet;
 using ift::common::SegmentSet;
 using ift::encoder::Segment;
 using ift::encoder::segment_index_t;
+using ift::encoder::SegmentList;
 using ift::encoder::SubsetDefinition;
 
 namespace ift::freq {
+
+class BigramSegmentProbabilityCalculator final
+    : public SegmentProbabilityCalculator {
+ public:
+  BigramSegmentProbabilityCalculator(
+      std::shared_ptr<const BigramProbabilityCalculator> calculator,
+      SegmentProbabilityCache<
+          BigramProbabilityCalculator::BigramSegmentCacheEntry>
+          segment_cache)
+      : calculator_(std::move(calculator)),
+        segment_cache_(std::move(segment_cache)) {}
+
+  ProbabilityBound ComputeProbability(
+      segment_index_t segment_index) const override {
+    return GetOrComputeSegmentEntry(segment_index).bound;
+  }
+
+  double ComputeMinMergedProbability(
+      segment_index_t segment_index) const override {
+    return GetOrComputeSegmentEntry(segment_index).monotone_min_bound;
+  }
+
+  ProbabilityBound ComputeMergedProbability(
+      const SegmentSet& segment_indices) const override;
+
+  ProbabilityBound ComputeConjunctiveProbability(
+      const std::vector<ProbabilityBound>& bounds) const override {
+    return calculator_->ComputeConjunctiveProbability(bounds);
+  }
+
+ private:
+  using BigramSegmentCacheEntry =
+      BigramProbabilityCalculator::BigramSegmentCacheEntry;
+
+  const BigramSegmentCacheEntry& GetOrComputeSegmentEntry(
+      segment_index_t segment_index) const {
+    return segment_cache_.GetOrCompute(
+        segment_index, [this](const Segment& segment) {
+          return calculator_->ComputeSegmentEntry(segment.Definition());
+        });
+  }
+
+  std::shared_ptr<const BigramProbabilityCalculator> calculator_;
+  mutable SegmentProbabilityCache<BigramSegmentCacheEntry> segment_cache_;
+};
 
 BigramProbabilityCalculator::BigramProbabilityCalculator(
     UnicodeFrequencies frequencies, size_t max_cache_size)
@@ -116,6 +172,8 @@ BigramProbabilityCalculator::ComputeSegmentEntry(
     return entry;
   }
 
+  entry.has_feature_tags = !definition.feature_tags.empty();
+
   unsigned n = definition.codepoints.size();
   entry.cps.reserve(n);
   entry.unigram_probs.reserve(n);
@@ -132,6 +190,9 @@ BigramProbabilityCalculator::ComputeSegmentEntry(
   if (entry.max_single_bound >= 1.0) {
     entry.codepoints_bound = ProbabilityBound(1.0, 1.0);
     entry.saturated = true;
+  } else if (n <= 1) {
+    entry.codepoints_bound =
+        ProbabilityBound(entry.max_single_bound, entry.max_single_bound);
   } else {
     for (unsigned i = 0; i < n; i++) {
       for (unsigned j = i + 1; j < n; j++) {
@@ -191,36 +252,18 @@ BigramProbabilityCalculator::ComputeSegmentEntry(
   return entry;
 }
 
-const BigramProbabilityCalculator::BigramSegmentCacheEntry&
-BigramProbabilityCalculator::GetOrComputeSegmentEntry(
-    absl::Span<const Segment> segments, segment_index_t segment_index) const {
-  std::optional<BigramSegmentCacheEntry>& cached_seg =
-      segment_cache_[segment_index];
-  if (!cached_seg.has_value()) {
-    cached_seg = ComputeSegmentEntry(segments.at(segment_index).Definition());
-  }
-  return *cached_seg;
-}
-
 ProbabilityBound BigramProbabilityCalculator::ComputeProbability(
-    absl::Span<const ift::encoder::Segment> segments,
-    segment_index_t segment_index) const {
-  return GetOrComputeSegmentEntry(segments, segment_index).bound;
+    const SubsetDefinition& definition) const {
+  return ComputeSegmentEntry(definition).bound;
 }
 
-double BigramProbabilityCalculator::ComputeMinMergedProbability(
-    absl::Span<const Segment> segments, segment_index_t segment_index) const {
-  return GetOrComputeSegmentEntry(segments, segment_index).monotone_min_bound;
-}
-
-ProbabilityBound BigramProbabilityCalculator::ComputeMergedProbability(
-    absl::Span<const Segment> segments,
+ProbabilityBound BigramSegmentProbabilityCalculator::ComputeMergedProbability(
     const SegmentSet& segment_indices) const {
   if (segment_indices.empty()) {
     return ProbabilityBound(1.0, 1.0);
   }
   if (segment_indices.size() == 1) {
-    return ComputeProbability(segments, *segment_indices.min());
+    return ComputeProbability(*segment_indices.min());
   }
 
   // Note: the incremental cross-pair accumulation below assumes that segments
@@ -234,6 +277,9 @@ ProbabilityBound BigramProbabilityCalculator::ComputeMergedProbability(
   // collected per segment in the segment_cache_. These are then augmented
   // with any missing inter segment codepoint pairs.
 
+  // Ensure segment_cache_ does not reallocate while collecting entry pointers.
+  segment_cache_.SyncSize();
+
   double unigram_total = 0.0;
   double bigram_total = 0.0;
   double max_single_bound = 0.0;
@@ -246,19 +292,17 @@ ProbabilityBound BigramProbabilityCalculator::ComputeMergedProbability(
   entries.reserve(segment_indices.size());
 
   for (segment_index_t s : segment_indices) {
-    const BigramSegmentCacheEntry& entry =
-        GetOrComputeSegmentEntry(segments, s);
+    const BigramSegmentCacheEntry& entry = GetOrComputeSegmentEntry(s);
 
-    // Note: entry is stable since the entry cache is only invalidated/resized
-    // via InvalidateSegmentProbabilities() or ResetSegmentProbabilities(...)
+    // Note: entry pointer is stable for this call because SyncSize() was called
+    // upfront and SegmentList does not change during ComputeMergedProbability.
     entries.push_back(&entry);
     if (entry.saturated) {
       // Since this is a union the bound must be [1, 1]
       return ProbabilityBound(1.0, 1.0);
     }
 
-    const auto& segment = segments.at(s);
-    if (!segment.Definition().feature_tags.empty()) {
+    if (entry.has_feature_tags) {
       has_feature_tags = true;
     }
 
@@ -276,14 +320,15 @@ ProbabilityBound BigramProbabilityCalculator::ComputeMergedProbability(
   btree_set<hb_tag_t> feature_tags;
   if (has_feature_tags) {
     for (segment_index_t s : segment_indices) {
-      const auto& seg_tags = segments.at(s).Definition().feature_tags;
+      const auto& seg_tags =
+          segment_cache_.Segments().at(s).Definition().feature_tags;
       feature_tags.insert(seg_tags.begin(), seg_tags.end());
     }
   }
 
-  auto& cache_entry = cache_[all_codepoints];
+  auto& cache_entry = calculator_->cache_[all_codepoints];
   if (cache_entry.has_value()) {
-    return ApplyFeatureTags(feature_tags, *cache_entry);
+    return calculator_->ApplyFeatureTags(feature_tags, *cache_entry);
   }
 
   if (all_codepoints.size() != num_partial_totals) {
@@ -292,8 +337,8 @@ ProbabilityBound BigramProbabilityCalculator::ComputeMergedProbability(
     // cache_[all_codepoints] is not poisoned.
     SubsetDefinition union_def;
     union_def.codepoints = all_codepoints;
-    cache_entry = ComputeSegmentEntry(union_def).codepoints_bound;
-    return ApplyFeatureTags(feature_tags, *cache_entry);
+    cache_entry = calculator_->ComputeSegmentEntry(union_def).codepoints_bound;
+    return calculator_->ApplyFeatureTags(feature_tags, *cache_entry);
   }
 
   InlinedVector<double, 256> partial_totals;
@@ -341,8 +386,8 @@ ProbabilityBound BigramProbabilityCalculator::ComputeMergedProbability(
         double partial_i_delta = 0.0;
         for (size_t j = 0; j < n_inner; j++) {
           double p_j = inner.unigram_probs[j];
-          double Pij =
-              frequencies_.ProbabilityFor(cp_i, inner.cps[j], p_i, p_j);
+          double Pij = calculator_->frequencies_.ProbabilityFor(
+              cp_i, inner.cps[j], p_i, p_j);
           bigram_total += Pij;
           partial_i_delta += Pij;
           partials_inner[j] += Pij;
@@ -385,7 +430,7 @@ ProbabilityBound BigramProbabilityCalculator::ComputeMergedProbability(
                              max_single_bound, max_pair_bound,
                              dawson_sankoff_bound);
 
-  return ApplyFeatureTags(feature_tags, *cache_entry);
+  return calculator_->ApplyFeatureTags(feature_tags, *cache_entry);
 }
 
 ProbabilityBound BigramProbabilityCalculator::ComputeConjunctiveProbability(
@@ -408,6 +453,18 @@ ProbabilityBound BigramProbabilityCalculator::ComputeConjunctiveProbability(
   double min_prob =
       std::clamp(sum - (double)bounds.size() + 1.0, 0.0, min_of_maxes);
   return ProbabilityBound(min_prob, min_of_maxes);
+}
+
+StatusOr<std::unique_ptr<SegmentProbabilityCalculator>>
+BigramProbabilityCalculator::BindToSegmentsImpl(
+    std::shared_ptr<const ProbabilityCalculator> self,
+    std::shared_ptr<const SegmentList> segments) const {
+  auto cache = TRY(SegmentProbabilityCache<BigramSegmentCacheEntry>::Create(
+      std::move(segments)));
+  return std::make_unique<BigramSegmentProbabilityCalculator>(
+      std::static_pointer_cast<const BigramProbabilityCalculator>(
+          std::move(self)),
+      std::move(cache));
 }
 
 }  // namespace ift::freq

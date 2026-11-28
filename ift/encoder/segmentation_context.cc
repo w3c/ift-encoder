@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <memory>
 #include <sstream>
 #include <utility>
 #include <vector>
@@ -36,21 +37,22 @@ using ift::common::SegmentSet;
 namespace ift::encoder {
 
 Status SegmentationContext::CacheInitialGlyphProbabilities(
-    absl::Span<const freq::ProbabilityCalculator* const>
+    absl::Span<const std::shared_ptr<const freq::ProbabilityCalculator>>
         probability_calculators) {
   initial_glyph_probabilities_.clear();
-  for (const freq::ProbabilityCalculator* calculator :
-       probability_calculators) {
-    calculator->ResetSegmentProbabilities(
-        segmentation_info_->Segments().size());
+  std::vector<std::unique_ptr<freq::SegmentProbabilityCalculator>>
+      bound_calculators;
+  bound_calculators.reserve(probability_calculators.size());
+  auto segments = segmentation_info_->SharedSegments();
+  for (const auto& calculator : probability_calculators) {
+    bound_calculators.push_back(
+        TRY(freq::ProbabilityCalculator::BindToSegments(calculator, segments)));
   }
 
   for (const auto& [cond, gids] : glyph_groupings.ConditionsAndGlyphs()) {
     double max_prob = 0.0;
-    for (const freq::ProbabilityCalculator* calculator :
-         probability_calculators) {
-      double prob =
-          TRY(cond.Probability(segmentation_info_->Segments(), *calculator));
+    for (const auto& calculator : bound_calculators) {
+      double prob = TRY(cond.Probability(*calculator));
       if (prob > max_prob) {
         max_prob = prob;
       }
@@ -376,7 +378,7 @@ Status SegmentationContext::ResetSegments(std::vector<Segment> segments) {
   return ReprocessAll();
 }
 
-StatusOr<SegmentationContext>
+StatusOr<std::shared_ptr<SegmentationContext>>
 SegmentationContext::InitializeSegmentationContext(
     hb_face_t* face, SubsetDefinition initial_segment,
     std::vector<Segment> segments,
@@ -393,23 +395,25 @@ SegmentationContext::InitializeSegmentationContext(
   AddInitSubsetDefaults(initial_segment);
 
   // No merging is done during init.
-  SegmentationContext context = TRY(SegmentationContext::Create(
-      face, initial_segment, segments, condition_analysis_mode, brotli_quality,
-      init_font_brotli_quality, std::move(resolver), target_mode,
-      include_empty_glyphs));
+  std::shared_ptr<SegmentationContext> context =
+      TRY(SegmentationContext::Create(
+          face, initial_segment, segments, condition_analysis_mode,
+          brotli_quality, init_font_brotli_quality, std::move(resolver),
+          target_mode, include_empty_glyphs));
 
   // ### Generate the initial conditions and groupings by processing all
   // segments and glyphs. ###
   VLOG(0) << "Forming initial segmentation plan.";
-  TRYV(context.ReprocessAll());
-  GlyphSet always_true_glyphs = context.dependency_closure_->AlwaysTrueGlyphs();
-  always_true_glyphs.intersect(context.TargetGlyphs());
+  TRYV(context->ReprocessAll());
+  GlyphSet always_true_glyphs =
+      context->dependency_closure_->AlwaysTrueGlyphs();
+  always_true_glyphs.intersect(context->TargetGlyphs());
   if (!always_true_glyphs.empty()) {
     VLOG(0) << "Moving " << always_true_glyphs.size()
             << " always-true glyphs into the initial font.";
-    SubsetDefinition new_def = context.SegmentationInfo().InitFontSegment();
+    SubsetDefinition new_def = context->SegmentationInfo().InitFontSegment();
     new_def.gids.union_set(always_true_glyphs);
-    TRYV(context.ReassignInitSubset(std::move(new_def)));
+    TRYV(context->ReassignInitSubset(std::move(new_def)));
   }
 
   return context;
