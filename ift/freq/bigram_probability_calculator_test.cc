@@ -487,4 +487,60 @@ TEST(BigramProbabilityCalculatorTest,
       prob_union);
 }
 
+TEST(ProbabilityBoundTest, ClampsToUnitInterval) {
+  EXPECT_EQ((ProbabilityBound{-0.5, 0.5}), (ProbabilityBound{0.0, 0.5}));
+  EXPECT_EQ((ProbabilityBound{1.5, 2.0}), (ProbabilityBound{1.0, 1.0}));
+  EXPECT_EQ((ProbabilityBound{1.5, 0.8}), (ProbabilityBound{1.0, 1.0}));
+  EXPECT_EQ((ProbabilityBound{0.7, 0.3}), (ProbabilityBound{0.7, 0.7}));
+  EXPECT_EQ((ProbabilityBound{-0.5, -0.1}), (ProbabilityBound{0.0, 0.0}));
+}
+
+TEST(BigramProbabilityCalculatorTest, ComputeProbability_ClampsKouniasLowerBoundToOne) {
+  UnicodeFrequencies frequencies{
+      {{'e', 'e'}, 100},
+      {{'a', 'a'}, 45},
+      {{'b', 'b'}, 45},
+      {{'c', 'c'}, 45},
+      {{'d', 'd'}, 45},
+      {{'a', 'b'}, 5},
+      {{'a', 'c'}, 5},
+      {{'a', 'd'}, 5},
+      {{'b', 'c'}, 5},
+      {{'b', 'd'}, 5},
+      {{'c', 'd'}, 5},
+  };
+
+  BigramProbabilityCalculator calc(std::move(frequencies));
+
+  SubsetDefinition def_ab_tags{'a', 'b'};
+  def_ab_tags.feature_tags.insert(HB_TAG('l', 'i', 'g', 'a'));
+  SubsetDefinition def_cd_tags{'c', 'd'};
+  def_cd_tags.feature_tags.insert(HB_TAG('c', 'c', 'm', 'p'));
+
+  std::vector<Segment> segments = {
+      {{'a', 'b', 'c', 'd'}},
+      {{'a', 'b'}},
+      {{'c', 'd'}},
+      {{def_ab_tags}},
+      {{def_cd_tags}},
+  };
+  calc.ResetSegmentProbabilities(segments.size());
+
+  // max_single = 0.45, max_pair = 0.85, unigram_total - bigram_total = 1.50.
+  EXPECT_EQ(calc.ComputeProbability(segments, 0), (ProbabilityBound{1.0, 1.0}));
+
+  ProbabilityBound merged = calc.ComputeMergedProbability(segments, SegmentSet{1, 2});
+  EXPECT_EQ(merged, (ProbabilityBound{1.0, 1.0}));
+  EXPECT_EQ(calc.ComputeMergedProbability(segments, SegmentSet{3, 4}),
+            (ProbabilityBound{1.0, 1.0}));
+
+  // Conjunction with three clamped [1.0, 1.0] clauses and a 0.001 clause must
+  // stay bounded at 0.001 rather than overflowing above min_of_maxes.
+  ProbabilityBound conj = calc.ComputeConjunctiveProbability(
+      {merged, merged, merged, ProbabilityBound{0.001, 0.001}});
+  EXPECT_NEAR(conj.Min(), 0.001, 1e-12);
+  EXPECT_DOUBLE_EQ(conj.Max(), 0.001);
+  EXPECT_LE(conj.Min(), conj.Max());
+}
+
 }  // namespace ift::freq

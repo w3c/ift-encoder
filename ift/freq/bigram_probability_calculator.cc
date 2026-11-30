@@ -42,9 +42,10 @@ static ProbabilityBound KouniasBound(
   // - Either the largest individual codepoint frequency.
   // - max(Pi + Pj - Pij)
   // - Or: sum(Pi) - sum(Pj<k)
-  double lower = std::max(
-      std::max(unigram_total - bigram_total,
-               max_pair_bound), max_single_bound);
+  double lower = std::clamp(
+      std::max(std::max(unigram_total - bigram_total, max_pair_bound),
+               max_single_bound),
+      0.0, 1.0);
 
   // An upper bound is given by
   // sum(Pi) - max_j=1..n [ sum_j!=k(Pjk) ]
@@ -148,6 +149,9 @@ BigramProbabilityCalculator::ComputeSegmentEntry(
       entry.codepoints_bound = KouniasBound(entry.unigram_total,
         entry.bigram_total, max_partial_bigram_total,
         entry.max_single_bound, entry.max_pair_bound);
+      if (entry.codepoints_bound.Min() >= 1.0) {
+        entry.saturated = true;
+      }
     }
   }
 
@@ -335,8 +339,9 @@ ProbabilityBound BigramProbabilityCalculator::ComputeConjunctiveProbability(
       min_of_maxes = bound.Max();
     }
   }
-  double min_prob = sum - (double)bounds.size() + 1.0;
-  return ProbabilityBound(std::max(0.0, min_prob), min_of_maxes);
+  double min_prob =
+      std::clamp(sum - (double)bounds.size() + 1.0, 0.0, min_of_maxes);
+  return ProbabilityBound(min_prob, min_of_maxes);
 }
 
 }  // namespace ift::freq

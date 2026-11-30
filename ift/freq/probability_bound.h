@@ -12,9 +12,9 @@ class BigramProbabilityCalculator;
 struct ProbabilityBound {
   static ProbabilityBound Zero() { return ProbabilityBound{0.0, 0.0}; }
 
-  // TODO(garretrieger): XXXXX automatically clamp the min, max values?
   ProbabilityBound() : min_(0.0), max_(0.0) {}
-  ProbabilityBound(double min, double max) : min_(min), max_(max) {}
+  ProbabilityBound(double min, double max) :
+    min_(std::clamp(min, 0.0, 1.0)), max_(std::clamp(max, min_, 1.0)) {}
 
   double Min() const { return min_; }
   double Max() const { return max_; }
