@@ -29,34 +29,46 @@ BigramProbabilityCalculator::BigramProbabilityCalculator(
     : frequencies_(std::move(frequencies)),
       cache_("bigram probability", max_cache_size) {}
 
+static double DawsonSankoffBound(double unigram_total, double bigram_total) {
+  if (unigram_total <= 0.0) {
+    return 0.0;
+  }
+  // Guard against tiny negative floating-point drift when subtracting a
+  // partial_total in leave-one-out subsets (which would make floor(2c/B) = -1
+  // and k = 0).
+  double c = std::max(0.0, bigram_total);
+  double k = std::floor(2.0 * c / unigram_total) + 1.0;
+  if (!std::isfinite(k)) {
+    return 0.0;
+  }
+  return 2.0 * (unigram_total - c / k) / (k + 1.0);
+}
+
 static ProbabilityBound KouniasBound(
   double unigram_total,
-  double bigram_total,
   double max_partial_bigram_total,
   double max_single_bound,
-  double max_pair_bound
+  double max_pair_bound,
+  double dawson_sankoff_bound
 ) {
   // The bounds calculations are based on Kounias (1968):
   // https://projecteuclid.org/journals/annals-of-mathematical-statistics/volume-39/issue-6/Bounds-for-the-Probability-of-a-Union-with-Applications/10.1214/aoms/1177698049.full
 
-  // Eq. 3 says we can find a lower bind by computing max(sum(Pi) - sum(Pij))
+  // Eq. 3 says we can find a lower bound by computing max(sum(Pi) - sum(Pij))
   // for all possible subsets (J) of the individual events. That's prohibitively
-  // expensive but we can still obtain a lower bound by looking at all of the pair
-  // subsets.
+  // expensive in general, so we evaluate |J| = 1, |J| = 2, and Dawson-Sankoff
+  // bounds on |J| = n and (for n >= 4) |J| = n - 1.
   //
-  // So a lower bound is given by the greater of three values:
+  // So a lower bound is given by the greater of:
   // - Largest individual codepoint probability (Eq. 3, |J| = 1): max_i P_i
   // - Best pair probability (Eq. 3, |J| = 2): max_{i<j}(P_i + P_j - P_{ij})
   // - Dawson-Sankoff bound (Eq. 8): 2*(B + C)/(2 + rho) - 2*C/(1 + rho),
   //   where B = sum(P_i), C = sum_{i<j}(P_{ij}), and rho = floor(2*C / B).
   //   With k = rho + 1 this simplifies to 2*(B - C/k)/(k + 1), avoiding
   //   cancellation and reducing identically to B - C when k = 1.
-  double dawson_sankoff_bound = 0.0;
-  if (unigram_total > 0.0) {
-    double k = std::floor(2.0 * bigram_total / unigram_total) + 1.0;
-    dawson_sankoff_bound =
-        2.0 * (unigram_total - bigram_total / k) / (k + 1.0);
-  }
+  //   Evaluated over the full set (|J| = n) and, for n >= 4, all leave-one-out
+  //   subsets (|J| = n - 1 with B_{-k} = B - P_k and
+  //   C_{-k} = C - sum_{i!=k} P_{k,i}).
   double lower = std::clamp(
       std::max({dawson_sankoff_bound, max_pair_bound, max_single_bound}),
       0.0, 1.0);
@@ -146,13 +158,22 @@ BigramProbabilityCalculator::ComputeSegmentEntry(
 
     if (!entry.saturated) {
       double max_partial_bigram_total = 0.0;
-      for (double partial_total : entry.partial_totals) {
+      double dawson_sankoff_bound =
+          DawsonSankoffBound(entry.unigram_total, entry.bigram_total);
+      for (unsigned i = 0; i < n; i++) {
+        double partial_total = entry.partial_totals[i];
         max_partial_bigram_total =
             std::max(partial_total, max_partial_bigram_total);
+        if (n >= 4) {
+          dawson_sankoff_bound = std::max(
+              dawson_sankoff_bound,
+              DawsonSankoffBound(entry.unigram_total - entry.unigram_probs[i],
+                                 entry.bigram_total - partial_total));
+        }
       }
-      entry.codepoints_bound = KouniasBound(entry.unigram_total,
-        entry.bigram_total, max_partial_bigram_total,
-        entry.max_single_bound, entry.max_pair_bound);
+      entry.codepoints_bound = KouniasBound(
+          entry.unigram_total, max_partial_bigram_total,
+          entry.max_single_bound, entry.max_pair_bound, dawson_sankoff_bound);
     }
   }
 
@@ -338,13 +359,31 @@ ProbabilityBound BigramProbabilityCalculator::ComputeMergedProbability(
   }
 
   double max_partial_bigram_total = 0.0;
-  for (double partial_total : partial_totals) {
-    max_partial_bigram_total =
-        std::max(partial_total, max_partial_bigram_total);
+  double dawson_sankoff_bound =
+      DawsonSankoffBound(unigram_total, bigram_total);
+  if (num_partial_totals >= 4) {
+    size_t idx = 0;
+    for (const auto* entry : entries) {
+      for (double p_k : entry->unigram_probs) {
+        double partial_total = partial_totals[idx++];
+        max_partial_bigram_total =
+            std::max(partial_total, max_partial_bigram_total);
+        dawson_sankoff_bound = std::max(
+            dawson_sankoff_bound,
+            DawsonSankoffBound(unigram_total - p_k,
+                               bigram_total - partial_total));
+      }
+    }
+  } else {
+    for (double partial_total : partial_totals) {
+      max_partial_bigram_total =
+          std::max(partial_total, max_partial_bigram_total);
+    }
   }
 
-  cache_entry = KouniasBound(unigram_total, bigram_total,
-    max_partial_bigram_total, max_single_bound, max_pair_bound);
+  cache_entry = KouniasBound(unigram_total, max_partial_bigram_total,
+                             max_single_bound, max_pair_bound,
+                             dawson_sankoff_bound);
 
   return ApplyFeatureTags(feature_tags, *cache_entry);
 }

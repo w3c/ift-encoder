@@ -597,34 +597,145 @@ TEST(BigramProbabilityCalculatorTest, ComputeProbability_DawsonSankoffLowerBound
 }
 
 TEST(BigramProbabilityCalculatorTest,
+     ComputeProbability_LeaveOneOutDawsonSankoffTightening) {
+  // 1) Realizable 20-outcome distribution:
+  //    3x{a,b,d}, 3x{a,c,d}, 3x{b,c,d}, 2x{a}, 2x{b}, 2x{c}, 5x{}.
+  //    Full-set Dawson-Sankoff on {a,b,c,d} is 0.65, whereas leave-one-out (-d)
+  //    recovers the exact probability 0.75.
+  {
+    UnicodeFrequencies frequencies{
+        {{'z', 'z'}, 20}, {{'a', 'a'}, 8}, {{'b', 'b'}, 8}, {{'c', 'c'}, 8},
+        {{'d', 'd'}, 9},  {{'a', 'b'}, 3}, {{'a', 'c'}, 3}, {{'b', 'c'}, 3},
+        {{'a', 'd'}, 6},  {{'b', 'd'}, 6}, {{'c', 'd'}, 6},
+    };
+    BigramProbabilityCalculator calc(std::move(frequencies));
+
+    std::vector<Segment> segments = {
+        {{'a', 'b', 'c'}},
+        {{'d'}},
+        {{'a', 'b'}},
+        {{'c', 'd'}},
+        {{'a', 'b', 'c', 'd'}},
+    };
+    calc.ResetSegmentProbabilities(segments.size());
+
+    ProbabilityBound expected = calc.ComputeProbability(segments, 4);
+    EXPECT_NEAR(expected.Min(), 0.75, 1e-12);
+    EXPECT_NEAR(expected.Max(), 0.75, 1e-12);
+
+    ProbabilityBound merged_01 =
+        calc.ComputeMergedProbability(segments, SegmentSet{0, 1});
+    EXPECT_NEAR(merged_01.Min(), 0.75, 1e-12);
+    EXPECT_NEAR(merged_01.Max(), 0.75, 1e-12);
+
+    ProbabilityBound merged_23 =
+        calc.ComputeMergedProbability(segments, SegmentSet{2, 3});
+    EXPECT_NEAR(merged_23.Min(), 0.75, 1e-12);
+    EXPECT_NEAR(merged_23.Max(), 0.75, 1e-12);
+  }
+
+  // 2) Realizable 15-outcome distribution (same non-empty outcomes as above):
+  //    Full-set Dawson-Sankoff on {a,b,c,d} is 13/15, whereas leave-one-out
+  //    (-d) recovers exact saturation 1.0.
+  {
+    UnicodeFrequencies frequencies{
+        {{'z', 'z'}, 15}, {{'a', 'a'}, 8}, {{'b', 'b'}, 8}, {{'c', 'c'}, 8},
+        {{'d', 'd'}, 9},  {{'a', 'b'}, 3}, {{'a', 'c'}, 3}, {{'b', 'c'}, 3},
+        {{'a', 'd'}, 6},  {{'b', 'd'}, 6}, {{'c', 'd'}, 6},
+    };
+    BigramProbabilityCalculator calc(std::move(frequencies));
+
+    std::vector<Segment> segments = {
+        {{'a', 'b', 'c'}},
+        {{'d'}},
+        {{'a', 'b', 'c', 'd'}},
+    };
+    calc.ResetSegmentProbabilities(segments.size());
+
+    ProbabilityBound expected = calc.ComputeProbability(segments, 2);
+    EXPECT_DOUBLE_EQ(expected.Min(), 1.0);
+    EXPECT_DOUBLE_EQ(expected.Max(), 1.0);
+
+    ProbabilityBound merged =
+        calc.ComputeMergedProbability(segments, SegmentSet{0, 1});
+    EXPECT_DOUBLE_EQ(merged.Min(), 1.0);
+    EXPECT_DOUBLE_EQ(merged.Max(), 1.0);
+  }
+
+  // 3) Zero-residual star graph: 6 pairwise-disjoint leaves (P=0.1) inside
+  //    center d (P=0.6) across 100 outcomes. Different summation orders between
+  //    bigram_total and partial_totals[d] make bigram_total - partial_totals[d]
+  //    slightly negative (~ -1.1e-16), which must be clamped to 0.0 instead of
+  //    yielding k = 0 and +inf.
+  {
+    UnicodeFrequencies frequencies{
+        {{'z', 'z'}, 100}, {{'a', 'a'}, 10}, {{'b', 'b'}, 10}, {{'c', 'c'}, 10},
+        {{'d', 'd'}, 60},  {{'e', 'e'}, 10}, {{'f', 'f'}, 10}, {{'g', 'g'}, 10},
+        {{'a', 'd'}, 10},  {{'b', 'd'}, 10}, {{'c', 'd'}, 10},
+        {{'d', 'e'}, 10},  {{'d', 'f'}, 10}, {{'d', 'g'}, 10},
+        // Explicit zeros so missing leaf pairs don't fall back to p1 * p2.
+        {{'a', 'b'}, 0},   {{'a', 'c'}, 0},  {{'a', 'e'}, 0},  {{'a', 'f'}, 0},
+        {{'a', 'g'}, 0},   {{'b', 'c'}, 0},  {{'b', 'e'}, 0},  {{'b', 'f'}, 0},
+        {{'b', 'g'}, 0},   {{'c', 'e'}, 0},  {{'c', 'f'}, 0},  {{'c', 'g'}, 0},
+        {{'e', 'f'}, 0},   {{'e', 'g'}, 0},  {{'f', 'g'}, 0},
+    };
+    BigramProbabilityCalculator calc(std::move(frequencies));
+
+    std::vector<Segment> segments = {
+        {{'a', 'b', 'd'}},
+        {{'c', 'e', 'f', 'g'}},
+        {{'a', 'b', 'c', 'd', 'e', 'f', 'g'}},
+    };
+    calc.ResetSegmentProbabilities(segments.size());
+
+    // Run ComputeMergedProbability({0, 1}) on cold cache first so it executes
+    // the cross-segment accumulation order that triggers negative FP residual.
+    ProbabilityBound merged =
+        calc.ComputeMergedProbability(segments, SegmentSet{0, 1});
+    EXPECT_NEAR(merged.Min(), 0.6, 1e-12);
+    EXPECT_NEAR(merged.Max(), 0.6, 1e-12);
+
+    ProbabilityBound direct = calc.ComputeProbability(segments, 2);
+    EXPECT_NEAR(direct.Min(), 0.6, 1e-12);
+    EXPECT_NEAR(direct.Max(), 0.6, 1e-12);
+  }
+}
+
+TEST(BigramProbabilityCalculatorTest,
      ComputeMergedProbability_MatchesComputeProbabilityAndIsPartitionIndependent) {
-  // Realizable 20-outcome distribution:
-  // 3x{a,b,d}, 3x{a,c,d}, 3x{b,c,d}, 2x{a}, 2x{b}, 2x{c}, 5x{}.
+  // Realizable 20-outcome distribution with two identical redundant outcomes
+  // (d == e): 3x{a,b,d,e}, 3x{a,c,d,e}, 3x{b,c,d,e}, 2x{a}, 2x{b}, 2x{c}, 5x{}.
   UnicodeFrequencies frequencies{
       {{'z', 'z'}, 20},
       {{'a', 'a'}, 8},
       {{'b', 'b'}, 8},
       {{'c', 'c'}, 8},
       {{'d', 'd'}, 9},
+      {{'e', 'e'}, 9},
       {{'a', 'b'}, 3},
       {{'a', 'c'}, 3},
       {{'b', 'c'}, 3},
       {{'a', 'd'}, 6},
       {{'b', 'd'}, 6},
       {{'c', 'd'}, 6},
+      {{'a', 'e'}, 6},
+      {{'b', 'e'}, 6},
+      {{'c', 'e'}, 6},
+      {{'d', 'e'}, 9},
   };
   BigramProbabilityCalculator calc(std::move(frequencies));
 
   std::vector<Segment> segments = {
       {{'a', 'b', 'c'}},
-      {{'d'}},
-      {{'a', 'b'}},
-      {{'c', 'd'}},
-      {{'a', 'b', 'c', 'd'}},
+      {{'d', 'e'}},
+      {{'a', 'b', 'd'}},
+      {{'c', 'e'}},
+      {{'a', 'b', 'c', 'd', 'e'}},
   };
   calc.ResetSegmentProbabilities(segments.size());
 
-  // {a,b,c} alone has [0.75, 0.90], while {a,b,c,d} has [0.65, 0.75].
+  // {a,b,c} alone has [0.75, 0.90], while adding two redundant elements {d,e}
+  // yields [0.65, 0.75].
   ProbabilityBound expected = calc.ComputeProbability(segments, 4);
   EXPECT_NEAR(expected.Min(), 0.65, 1e-12);
   EXPECT_NEAR(expected.Max(), 0.75, 1e-12);
@@ -643,40 +754,42 @@ TEST(BigramProbabilityCalculatorTest,
 
 TEST(BigramProbabilityCalculatorTest,
      ComputeMergedProbability_NonMonotoneKouniasSaturationMatchesUnion) {
+  // Realizable 15-outcome distribution with d == e:
+  // 3x{a,b,d,e}, 3x{a,c,d,e}, 3x{b,c,d,e}, 2x{a}, 2x{b}, 2x{c}.
   UnicodeFrequencies frequencies{
-      {{'z', 'z'}, 100},
-      {{'a', 'a'}, 45},
-      {{'b', 'b'}, 45},
-      {{'c', 'c'}, 45},
-      {{'d', 'd'}, 45},
-      {{'e', 'e'}, 45},
-      {{'a', 'b'}, 5},
-      {{'a', 'c'}, 5},
-      {{'a', 'd'}, 5},
-      {{'b', 'c'}, 5},
-      {{'b', 'd'}, 5},
-      {{'c', 'd'}, 5},
-      {{'a', 'e'}, 45},
-      {{'b', 'e'}, 45},
-      {{'c', 'e'}, 45},
-      {{'d', 'e'}, 45},
+      {{'z', 'z'}, 15},
+      {{'a', 'a'}, 8},
+      {{'b', 'b'}, 8},
+      {{'c', 'c'}, 8},
+      {{'d', 'd'}, 9},
+      {{'e', 'e'}, 9},
+      {{'a', 'b'}, 3},
+      {{'a', 'c'}, 3},
+      {{'b', 'c'}, 3},
+      {{'a', 'd'}, 6},
+      {{'b', 'd'}, 6},
+      {{'c', 'd'}, 6},
+      {{'a', 'e'}, 6},
+      {{'b', 'e'}, 6},
+      {{'c', 'e'}, 6},
+      {{'d', 'e'}, 9},
   };
   BigramProbabilityCalculator calc(std::move(frequencies));
 
   std::vector<Segment> segments = {
-      {{'a', 'b', 'c', 'd'}},
-      {{'e'}},
+      {{'a', 'b', 'c'}},
+      {{'d', 'e'}},
       {{'a', 'b', 'c', 'd', 'e'}},
   };
   calc.ResetSegmentProbabilities(segments.size());
 
-  // {a,b,c,d} saturates via KouniasBound (unigram - bigram = 1.50 > 1.0), not
-  // via max_single or max_pair, whereas {a,b,c,d,e} is [0.85, 0.85].
+  // {a,b,c} saturates via Dawson-Sankoff (B - C = 1.0), not via max_single or
+  // max_pair (13/15), whereas {a,b,c,d,e} is [13/15, 1.0].
   EXPECT_EQ(calc.ComputeProbability(segments, 0), (ProbabilityBound{1.0, 1.0}));
 
   ProbabilityBound expected = calc.ComputeProbability(segments, 2);
-  EXPECT_NEAR(expected.Min(), 0.85, 1e-12);
-  EXPECT_NEAR(expected.Max(), 0.85, 1e-12);
+  EXPECT_NEAR(expected.Min(), 13.0 / 15.0, 1e-12);
+  EXPECT_NEAR(expected.Max(), 1.0, 1e-12);
 
   ProbabilityBound merged =
       calc.ComputeMergedProbability(segments, SegmentSet{0, 1});
@@ -741,18 +854,19 @@ TEST(BigramProbabilityCalculatorTest,
 
 TEST(BigramProbabilityCalculatorTest,
      ComputeMinMergedProbability_IsMonotoneUnderUnion) {
-  // 1) Non-monotone Dawson-Sankoff case (20-outcome distribution):
-  //    {a,b,c} has Min() = 0.75, while {a,b,c,d} has Min() = 0.65 (Value = 0.70).
+  // 1) Non-monotone Dawson-Sankoff case (20-outcome distribution with d == e):
+  //    {a,b,c} has Min() = 0.75, while {a,b,c,d,e} has Min() = 0.65 (Value = 0.70).
   {
     UnicodeFrequencies frequencies{
-        {{'z', 'z'}, 20}, {{'a', 'a'}, 8},  {{'b', 'b'}, 8}, {{'c', 'c'}, 8},
-        {{'d', 'd'}, 9},  {{'a', 'b'}, 3},  {{'a', 'c'}, 3}, {{'b', 'c'}, 3},
-        {{'a', 'd'}, 6},  {{'b', 'd'}, 6},  {{'c', 'd'}, 6},
+        {{'z', 'z'}, 20}, {{'a', 'a'}, 8}, {{'b', 'b'}, 8}, {{'c', 'c'}, 8},
+        {{'d', 'd'}, 9},  {{'e', 'e'}, 9}, {{'a', 'b'}, 3}, {{'a', 'c'}, 3},
+        {{'b', 'c'}, 3},  {{'a', 'd'}, 6}, {{'b', 'd'}, 6}, {{'c', 'd'}, 6},
+        {{'a', 'e'}, 6},  {{'b', 'e'}, 6}, {{'c', 'e'}, 6}, {{'d', 'e'}, 9},
     };
     BigramProbabilityCalculator calc(std::move(frequencies));
     std::vector<Segment> segments = {
         {{'a', 'b', 'c'}},
-        {{'d'}},
+        {{'d', 'e'}},
     };
     calc.ResetSegmentProbabilities(segments.size());
 
@@ -765,28 +879,29 @@ TEST(BigramProbabilityCalculatorTest,
     EXPECT_LE(calc.ComputeMinMergedProbability(segments, 0), merged.Value());
   }
 
-  // 2) Non-monotone Kounias saturation case:
-  //    {a,b,c,d} saturates via Dawson-Sankoff to [1.0, 1.0], whereas
-  //    {a,b,c,d,e} is [0.85, 0.85].
+  // 2) Non-monotone Kounias saturation case (15-outcome distribution with d == e):
+  //    {a,b,c} saturates via Dawson-Sankoff to [1.0, 1.0], whereas
+  //    {a,b,c,d,e} is [13/15, 1.0].
   {
     UnicodeFrequencies frequencies{
-        {{'z', 'z'}, 100}, {{'a', 'a'}, 45}, {{'b', 'b'}, 45}, {{'c', 'c'}, 45},
-        {{'d', 'd'}, 45},  {{'e', 'e'}, 45}, {{'a', 'b'}, 5},  {{'a', 'c'}, 5},
-        {{'a', 'd'}, 5},   {{'b', 'c'}, 5},  {{'b', 'd'}, 5},  {{'c', 'd'}, 5},
-        {{'a', 'e'}, 45},  {{'b', 'e'}, 45}, {{'c', 'e'}, 45}, {{'d', 'e'}, 45},
+        {{'z', 'z'}, 15}, {{'a', 'a'}, 8}, {{'b', 'b'}, 8}, {{'c', 'c'}, 8},
+        {{'d', 'd'}, 9},  {{'e', 'e'}, 9}, {{'a', 'b'}, 3}, {{'a', 'c'}, 3},
+        {{'b', 'c'}, 3},  {{'a', 'd'}, 6}, {{'b', 'd'}, 6}, {{'c', 'd'}, 6},
+        {{'a', 'e'}, 6},  {{'b', 'e'}, 6}, {{'c', 'e'}, 6}, {{'d', 'e'}, 9},
     };
     BigramProbabilityCalculator calc(std::move(frequencies));
     std::vector<Segment> segments = {
-        {{'a', 'b', 'c', 'd'}},
-        {{'e'}},
+        {{'a', 'b', 'c'}},
+        {{'d', 'e'}},
     };
     calc.ResetSegmentProbabilities(segments.size());
 
     EXPECT_DOUBLE_EQ(calc.ComputeProbability(segments, 0).Min(), 1.0);
-    EXPECT_NEAR(calc.ComputeMinMergedProbability(segments, 0), 0.85, 1e-12);
+    EXPECT_NEAR(calc.ComputeMinMergedProbability(segments, 0), 13.0 / 15.0,
+                1e-12);
     ProbabilityBound merged =
         calc.ComputeMergedProbability(segments, SegmentSet{0, 1});
-    EXPECT_NEAR(merged.Min(), 0.85, 1e-12);
+    EXPECT_NEAR(merged.Min(), 13.0 / 15.0, 1e-12);
     EXPECT_LE(calc.ComputeMinMergedProbability(segments, 0), merged.Min());
   }
 
