@@ -76,18 +76,9 @@ class BigramProbabilityCalculator : public ProbabilityCalculator {
     bool saturated = false;
   };
 
-  ProbabilityBound BigramProbabilityBound(
-      const ift::common::CodepointSet& codepoints,
-      double current_best_lower) const;
-
   ProbabilityBound ApplyFeatureTags(
       const absl::btree_set<hb_tag_t>& feature_tags,
       ProbabilityBound codepoints_bound) const;
-
-  ProbabilityBound ApplyLowerBoundAndFeatureTags(
-    const absl::btree_set<hb_tag_t>& feature_tags,
-    double best_lower,
-    ProbabilityBound codepoints_bound) const;
 
   BigramSegmentCacheEntry ComputeSegmentEntry(
       const ift::encoder::SubsetDefinition& definition) const;

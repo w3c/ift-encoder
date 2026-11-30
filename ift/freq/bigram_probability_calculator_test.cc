@@ -543,4 +543,145 @@ TEST(BigramProbabilityCalculatorTest, ComputeProbability_ClampsKouniasLowerBound
   EXPECT_LE(conj.Min(), conj.Max());
 }
 
+TEST(BigramProbabilityCalculatorTest, ComputeProbability_DawsonSankoffLowerBound) {
+  {
+    UnicodeFrequencies frequencies{
+        {{'z', 'z'}, 100}, {{'a', 'a'}, 20}, {{'b', 'b'}, 20}, {{'c', 'c'}, 20},
+        {{'d', 'd'}, 20},  {{'e', 'e'}, 20}, {{'f', 'f'}, 20}, {{'g', 'g'}, 20},
+        {{'h', 'h'}, 20},  {{'i', 'i'}, 20}, {{'j', 'j'}, 20}, {{'k', 'k'}, 20},
+        {{'l', 'l'}, 20},
+    };
+    BigramProbabilityCalculator calc(std::move(frequencies));
+
+    std::vector<Segment> segments = {
+        {{'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l'}},
+        {{'a', 'b', 'c', 'd', 'e', 'f'}},
+        {{'g', 'h', 'i', 'j', 'k', 'l'}},
+    };
+    calc.ResetSegmentProbabilities(segments.size());
+
+    // B = 12 * 0.2 = 2.40, C = 66 * 0.04 = 2.64 => B - C = -0.24 < 0 and
+    // max_pair = 0.36, whereas Dawson-Sankoff gives rho = floor(2C/B) = 2 (k = 3)
+    // and 2 * (2.40 - 2.64 / 3) / 4 = 0.76.
+    ProbabilityBound b = calc.ComputeProbability(segments, 0);
+    EXPECT_NEAR(b.Min(), 0.76, 1e-12);
+    EXPECT_DOUBLE_EQ(b.Max(), 1.0);
+
+    ProbabilityBound merged =
+        calc.ComputeMergedProbability(segments, SegmentSet{1, 2});
+    EXPECT_NEAR(merged.Min(), b.Min(), 1e-12);
+    EXPECT_DOUBLE_EQ(merged.Max(), b.Max());
+  }
+
+  // Kounias (1968) Section 2 numerical Example 1 (k = 1 special case).
+  {
+    UnicodeFrequencies frequencies{
+        {{'z', 'z'}, 100},
+        {{'a', 'a'}, 50},
+        {{'b', 'b'}, 40},
+        {{'c', 'c'}, 30},
+        {{'a', 'b'}, 0},
+        {{'a', 'c'}, 25},
+        {{'b', 'c'}, 5},
+    };
+    BigramProbabilityCalculator calc(std::move(frequencies));
+    std::vector<Segment> segments = {
+        {{'a', 'b', 'c'}},
+    };
+    calc.ResetSegmentProbabilities(segments.size());
+
+    ProbabilityBound b = calc.ComputeProbability(segments, 0);
+    EXPECT_NEAR(b.Min(), 0.9, 1e-12);
+    EXPECT_NEAR(b.Max(), 0.9, 1e-12);
+  }
+}
+
+TEST(BigramProbabilityCalculatorTest,
+     ComputeMergedProbability_MatchesComputeProbabilityAndIsPartitionIndependent) {
+  // Realizable 20-outcome distribution:
+  // 3x{a,b,d}, 3x{a,c,d}, 3x{b,c,d}, 2x{a}, 2x{b}, 2x{c}, 5x{}.
+  UnicodeFrequencies frequencies{
+      {{'z', 'z'}, 20},
+      {{'a', 'a'}, 8},
+      {{'b', 'b'}, 8},
+      {{'c', 'c'}, 8},
+      {{'d', 'd'}, 9},
+      {{'a', 'b'}, 3},
+      {{'a', 'c'}, 3},
+      {{'b', 'c'}, 3},
+      {{'a', 'd'}, 6},
+      {{'b', 'd'}, 6},
+      {{'c', 'd'}, 6},
+  };
+  BigramProbabilityCalculator calc(std::move(frequencies));
+
+  std::vector<Segment> segments = {
+      {{'a', 'b', 'c'}},
+      {{'d'}},
+      {{'a', 'b'}},
+      {{'c', 'd'}},
+      {{'a', 'b', 'c', 'd'}},
+  };
+  calc.ResetSegmentProbabilities(segments.size());
+
+  // {a,b,c} alone has [0.75, 0.90], while {a,b,c,d} has [0.65, 0.75].
+  ProbabilityBound expected = calc.ComputeProbability(segments, 4);
+  EXPECT_NEAR(expected.Min(), 0.65, 1e-12);
+  EXPECT_NEAR(expected.Max(), 0.75, 1e-12);
+
+  ProbabilityBound merged_01 =
+      calc.ComputeMergedProbability(segments, SegmentSet{0, 1});
+  EXPECT_NEAR(merged_01.Min(), expected.Min(), 1e-12);
+  EXPECT_NEAR(merged_01.Max(), expected.Max(), 1e-12);
+
+  // Cache hit via a different partition of the same codepoints must match too.
+  ProbabilityBound merged_23 =
+      calc.ComputeMergedProbability(segments, SegmentSet{2, 3});
+  EXPECT_NEAR(merged_23.Min(), expected.Min(), 1e-12);
+  EXPECT_NEAR(merged_23.Max(), expected.Max(), 1e-12);
+}
+
+TEST(BigramProbabilityCalculatorTest,
+     ComputeMergedProbability_NonMonotoneKouniasSaturationMatchesUnion) {
+  UnicodeFrequencies frequencies{
+      {{'z', 'z'}, 100},
+      {{'a', 'a'}, 45},
+      {{'b', 'b'}, 45},
+      {{'c', 'c'}, 45},
+      {{'d', 'd'}, 45},
+      {{'e', 'e'}, 45},
+      {{'a', 'b'}, 5},
+      {{'a', 'c'}, 5},
+      {{'a', 'd'}, 5},
+      {{'b', 'c'}, 5},
+      {{'b', 'd'}, 5},
+      {{'c', 'd'}, 5},
+      {{'a', 'e'}, 45},
+      {{'b', 'e'}, 45},
+      {{'c', 'e'}, 45},
+      {{'d', 'e'}, 45},
+  };
+  BigramProbabilityCalculator calc(std::move(frequencies));
+
+  std::vector<Segment> segments = {
+      {{'a', 'b', 'c', 'd'}},
+      {{'e'}},
+      {{'a', 'b', 'c', 'd', 'e'}},
+  };
+  calc.ResetSegmentProbabilities(segments.size());
+
+  // {a,b,c,d} saturates via KouniasBound (unigram - bigram = 1.50 > 1.0), not
+  // via max_single or max_pair, whereas {a,b,c,d,e} is [0.85, 0.85].
+  EXPECT_EQ(calc.ComputeProbability(segments, 0), (ProbabilityBound{1.0, 1.0}));
+
+  ProbabilityBound expected = calc.ComputeProbability(segments, 2);
+  EXPECT_NEAR(expected.Min(), 0.85, 1e-12);
+  EXPECT_NEAR(expected.Max(), 0.85, 1e-12);
+
+  ProbabilityBound merged =
+      calc.ComputeMergedProbability(segments, SegmentSet{0, 1});
+  EXPECT_NEAR(merged.Min(), expected.Min(), 1e-12);
+  EXPECT_NEAR(merged.Max(), expected.Max(), 1e-12);
+}
+
 }  // namespace ift::freq
