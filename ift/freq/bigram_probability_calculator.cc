@@ -1,6 +1,7 @@
 #include "ift/freq/bigram_probability_calculator.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <utility>
@@ -35,20 +36,33 @@ static ProbabilityBound KouniasBound(
   double max_single_bound,
   double max_pair_bound
 ) {
-  // The bounds calculations are based on the Kounias bounds:
+  // The bounds calculations are based on Kounias (1968):
   // https://projecteuclid.org/journals/annals-of-mathematical-statistics/volume-39/issue-6/Bounds-for-the-Probability-of-a-Union-with-Applications/10.1214/aoms/1177698049.full
 
-  // A lower bound is given by the greater of three values:
-  // - Either the largest individual codepoint frequency.
-  // - max(Pi + Pj - Pij)
-  // - Or: sum(Pi) - sum(Pj<k)
+  // Eq. 3 says we can find a lower bind by computing max(sum(Pi) - sum(Pij))
+  // for all possible subsets (J) of the individual events. That's prohibitively
+  // expensive but we can still obtain a lower bound by looking at all of the pair
+  // subsets.
+  //
+  // So a lower bound is given by the greater of three values:
+  // - Largest individual codepoint probability (Eq. 3, |J| = 1): max_i P_i
+  // - Best pair probability (Eq. 3, |J| = 2): max_{i<j}(P_i + P_j - P_{ij})
+  // - Dawson-Sankoff bound (Eq. 8): 2*(B + C)/(2 + rho) - 2*C/(1 + rho),
+  //   where B = sum(P_i), C = sum_{i<j}(P_{ij}), and rho = floor(2*C / B).
+  //   With k = rho + 1 this simplifies to 2*(B - C/k)/(k + 1), avoiding
+  //   cancellation and reducing identically to B - C when k = 1.
+  double dawson_sankoff_bound = 0.0;
+  if (unigram_total > 0.0) {
+    double k = std::floor(2.0 * bigram_total / unigram_total) + 1.0;
+    dawson_sankoff_bound =
+        2.0 * (unigram_total - bigram_total / k) / (k + 1.0);
+  }
   double lower = std::clamp(
-      std::max(std::max(unigram_total - bigram_total, max_pair_bound),
-               max_single_bound),
+      std::max({dawson_sankoff_bound, max_pair_bound, max_single_bound}),
       0.0, 1.0);
 
-  // An upper bound is given by
-  // sum(Pi) - max_j=1..n [ sum_j!=k(Pjk) ]
+  // An upper bound is given by Eq. (4):
+  // min(sum(P_i) - max_{k=1..n} [ sum_{i!=k}(P_{k,i}) ], 1)
   double upper = std::max(
       std::min(unigram_total - max_partial_bigram_total, 1.0),
       lower);
@@ -76,17 +90,6 @@ ProbabilityBound BigramProbabilityCalculator::ApplyFeatureTags(
 
   return ProbabilityBound(std::max(codepoints_bound.Min(), feature_min),
                           std::min(1.0, codepoints_bound.Max() + t_max));
-}
-
-ProbabilityBound BigramProbabilityCalculator::ApplyLowerBoundAndFeatureTags(
-    const absl::btree_set<hb_tag_t>& feature_tags,
-    double best_lower,
-    ProbabilityBound codepoints_bound) const {
-
-  double final_lower = std::max(codepoints_bound.Min(), best_lower);
-  double final_upper = std::max(codepoints_bound.Max(), final_lower);
-  codepoints_bound = ProbabilityBound(final_lower, final_upper);
-  return ApplyFeatureTags(feature_tags, codepoints_bound);
 }
 
 BigramProbabilityCalculator::BigramSegmentCacheEntry
@@ -149,9 +152,6 @@ BigramProbabilityCalculator::ComputeSegmentEntry(
       entry.codepoints_bound = KouniasBound(entry.unigram_total,
         entry.bigram_total, max_partial_bigram_total,
         entry.max_single_bound, entry.max_pair_bound);
-      if (entry.codepoints_bound.Min() >= 1.0) {
-        entry.saturated = true;
-      }
     }
   }
 
@@ -194,7 +194,6 @@ ProbabilityBound BigramProbabilityCalculator::ComputeMergedProbability(
   // collected per segment in the segment_cache_. These are then augmented
   // with any missing inter segment codepoint pairs.
 
-  double best_lower = 0.0;
   double unigram_total = 0.0;
   double bigram_total = 0.0;
   double max_single_bound = 0.0;
@@ -213,8 +212,7 @@ ProbabilityBound BigramProbabilityCalculator::ComputeMergedProbability(
     // Note: entry is stable since the entry cache is only invalidated/resized
     // via InvalidateSegmentProbabilities() or ResetSegmentProbabilities(...)
     entries.push_back(&entry);
-    best_lower = std::max(best_lower, entry.codepoints_bound.Min());
-    if (best_lower >= 1.0 || entry.saturated) {
+    if (entry.saturated) {
       // Since this is a union the bound must be [1, 1]
       return ProbabilityBound(1.0, 1.0);
     }
@@ -245,7 +243,7 @@ ProbabilityBound BigramProbabilityCalculator::ComputeMergedProbability(
 
   auto& cache_entry = cache_[all_codepoints];
   if (cache_entry.has_value()) {
-    return ApplyLowerBoundAndFeatureTags(feature_tags, best_lower, *cache_entry);
+    return ApplyFeatureTags(feature_tags, *cache_entry);
   }
 
   InlinedVector<double, 256> partial_totals;
@@ -319,7 +317,7 @@ ProbabilityBound BigramProbabilityCalculator::ComputeMergedProbability(
   cache_entry = KouniasBound(unigram_total, bigram_total,
     max_partial_bigram_total, max_single_bound, max_pair_bound);
 
-  return ApplyLowerBoundAndFeatureTags(feature_tags, best_lower, *cache_entry);
+  return ApplyFeatureTags(feature_tags, *cache_entry);
 }
 
 ProbabilityBound BigramProbabilityCalculator::ComputeConjunctiveProbability(
