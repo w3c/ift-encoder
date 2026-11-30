@@ -46,6 +46,10 @@ class BigramProbabilityCalculator : public ProbabilityCalculator {
       absl::Span<const ift::encoder::Segment> segments,
       ift::encoder::segment_index_t segment_index) const override;
 
+  double ComputeMinMergedProbability(
+      absl::Span<const ift::encoder::Segment> segments,
+      ift::encoder::segment_index_t segment_index) const override;
+
   ProbabilityBound ComputeMergedProbability(
       absl::Span<const ift::encoder::Segment> segments,
       const ift::common::SegmentSet& segment_indices) const override;
@@ -73,6 +77,7 @@ class BigramProbabilityCalculator : public ProbabilityCalculator {
     double bigram_total = 0.0;
     double max_single_bound = 0.0;
     double max_pair_bound = 0.0;
+    double monotone_min_bound = 0.0;
     bool saturated = false;
   };
 

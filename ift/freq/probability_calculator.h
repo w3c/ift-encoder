@@ -25,6 +25,18 @@ class ProbabilityCalculator {
       absl::Span<const ift::encoder::Segment> segments,
       ift::encoder::segment_index_t segment_index) const = 0;
 
+  // Returns a lower bound on ComputeMergedProbability(segments, S).Value()
+  // (and .Min()) for any superset S containing segment_index.
+  //
+  // Defaults to ComputeProbability(segments, segment_index).Min(), which is
+  // monotone under union for calculators like UnigramProbabilityCalculator.
+  // Calculators whose Min() is not monotone under union should override this.
+  virtual double ComputeMinMergedProbability(
+      absl::Span<const ift::encoder::Segment> segments,
+      ift::encoder::segment_index_t segment_index) const {
+    return ComputeProbability(segments, segment_index).Min();
+  }
+
   virtual ProbabilityBound ComputeMergedProbability(
       absl::Span<const ift::encoder::Segment> segments,
       const ift::common::SegmentSet& segment_indices) const = 0;

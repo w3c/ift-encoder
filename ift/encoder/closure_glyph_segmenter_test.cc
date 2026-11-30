@@ -700,6 +700,54 @@ TEST_F(ClosureGlyphSegmenterTest, NonDisjointCodepoints) {
       << s.status();
 }
 
+TEST_F(ClosureGlyphSegmenterTest, NonDisjointCodepoints_AcrossMergeGroups) {
+  std::vector<SubsetDefinition> segments = {{'a', 'd'}, {'d', 'c'}};
+
+  {
+    UnicodeFrequencies freq1{{{'a', 'a'}, 10}, {{'d', 'd'}, 10}};
+    UnicodeFrequencies freq2{{{'d', 'd'}, 10}, {{'c', 'c'}, 10}};
+    btree_map<SegmentSet, MergeStrategy> merge_groups{
+        {{0},
+         MergeStrategy::CostBased(
+             *ProbabilityProfile::Unigram(std::move(freq1)))},
+        {{1},
+         MergeStrategy::CostBased(
+             *ProbabilityProfile::Unigram(std::move(freq2)))},
+    };
+    auto s = CodepointToGlyphSegments(roboto.get(), {}, segments, merge_groups);
+    ASSERT_FALSE(s.ok());
+    EXPECT_EQ(s.status().code(), absl::StatusCode::kInvalidArgument)
+        << s.status();
+  }
+
+  {
+    UnicodeFrequencies freq{{{'a', 'a'}, 10}, {{'d', 'd'}, 10}};
+    btree_map<SegmentSet, MergeStrategy> merge_groups{
+        {{0},
+         MergeStrategy::CostBased(
+             *ProbabilityProfile::Unigram(std::move(freq)))},
+        {{1}, MergeStrategy::Heuristic(100)},
+    };
+    auto s = CodepointToGlyphSegments(roboto.get(), {}, segments, merge_groups);
+    ASSERT_FALSE(s.ok());
+    EXPECT_EQ(s.status().code(), absl::StatusCode::kInvalidArgument)
+        << s.status();
+  }
+
+  {
+    UnicodeFrequencies freq{{{'a', 'a'}, 10}, {{'d', 'd'}, 10}};
+    btree_map<SegmentSet, MergeStrategy> merge_groups{
+        {{0},
+         MergeStrategy::CostBased(
+             *ProbabilityProfile::Unigram(std::move(freq)))},
+    };
+    auto s = CodepointToGlyphSegments(roboto.get(), {}, segments, merge_groups);
+    ASSERT_FALSE(s.ok());
+    EXPECT_EQ(s.status().code(), absl::StatusCode::kInvalidArgument)
+        << s.status();
+  }
+}
+
 TEST_F(ClosureGlyphSegmenterTest, SimpleSegmentation_PatchMerge) {
   UnicodeFrequencies frequencies{
       {{'A', 'A'}, 1000},

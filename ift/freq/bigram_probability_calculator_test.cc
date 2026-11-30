@@ -684,4 +684,141 @@ TEST(BigramProbabilityCalculatorTest,
   EXPECT_NEAR(merged.Max(), expected.Max(), 1e-12);
 }
 
+TEST(BigramProbabilityCalculatorTest,
+     ComputeMergedProbability_OverlappingSegmentsMatchesUnion) {
+  UnicodeFrequencies frequencies{
+      {{'z', 'z'}, 100},
+      {{'a', 'a'}, 40},
+      {{'b', 'b'}, 50},
+      {{'c', 'c'}, 30},
+      {{'a', 'b'}, 20},
+      {{'a', 'c'}, 10},
+      {{'b', 'c'}, 15},
+  };
+  BigramProbabilityCalculator calc(std::move(frequencies));
+
+  SubsetDefinition def_ab_liga{'a', 'b'};
+  def_ab_liga.feature_tags.insert(HB_TAG('l', 'i', 'g', 'a'));
+  SubsetDefinition def_bc_c2sc{'b', 'c'};
+  def_bc_c2sc.feature_tags.insert(HB_TAG('c', '2', 's', 'c'));
+  SubsetDefinition def_abc_tags{'a', 'b', 'c'};
+  def_abc_tags.feature_tags.insert(HB_TAG('l', 'i', 'g', 'a'));
+  def_abc_tags.feature_tags.insert(HB_TAG('c', '2', 's', 'c'));
+
+  std::vector<Segment> segments = {
+      {{'a', 'b'}},      // 0 (overlaps 1 on 'b')
+      {{'b', 'c'}},      // 1
+      {{'a'}},           // 2 (disjoint from 3)
+      {{'b', 'c'}},      // 3
+      {{'a', 'b', 'c'}}, // 4
+      {def_ab_liga},     // 5
+      {def_bc_c2sc},     // 6
+      {def_abc_tags},    // 7
+  };
+  calc.ResetSegmentProbabilities(segments.size());
+
+  // Evaluate overlapping segments first on a cold cache so any double-counting
+  // would also poison cache_[{'a', 'b', 'c'}].
+  ProbabilityBound overlapping =
+      calc.ComputeMergedProbability(segments, SegmentSet{0, 1});
+  ProbabilityBound expected = calc.ComputeProbability(segments, 4);
+  EXPECT_NEAR(overlapping.Min(), expected.Min(), 1e-12);
+  EXPECT_NEAR(overlapping.Max(), expected.Max(), 1e-12);
+
+  // Cache hit via disjoint partition must match the true union.
+  ProbabilityBound disjoint_cached =
+      calc.ComputeMergedProbability(segments, SegmentSet{2, 3});
+  EXPECT_NEAR(disjoint_cached.Min(), expected.Min(), 1e-12);
+  EXPECT_NEAR(disjoint_cached.Max(), expected.Max(), 1e-12);
+
+  // Overlapping segments with feature tags must preserve tags too.
+  ProbabilityBound overlapping_tagged =
+      calc.ComputeMergedProbability(segments, SegmentSet{5, 6});
+  ProbabilityBound expected_tagged = calc.ComputeProbability(segments, 7);
+  EXPECT_NEAR(overlapping_tagged.Min(), expected_tagged.Min(), 1e-12);
+  EXPECT_NEAR(overlapping_tagged.Max(), expected_tagged.Max(), 1e-12);
+}
+
+TEST(BigramProbabilityCalculatorTest,
+     ComputeMinMergedProbability_IsMonotoneUnderUnion) {
+  // 1) Non-monotone Dawson-Sankoff case (20-outcome distribution):
+  //    {a,b,c} has Min() = 0.75, while {a,b,c,d} has Min() = 0.65 (Value = 0.70).
+  {
+    UnicodeFrequencies frequencies{
+        {{'z', 'z'}, 20}, {{'a', 'a'}, 8},  {{'b', 'b'}, 8}, {{'c', 'c'}, 8},
+        {{'d', 'd'}, 9},  {{'a', 'b'}, 3},  {{'a', 'c'}, 3}, {{'b', 'c'}, 3},
+        {{'a', 'd'}, 6},  {{'b', 'd'}, 6},  {{'c', 'd'}, 6},
+    };
+    BigramProbabilityCalculator calc(std::move(frequencies));
+    std::vector<Segment> segments = {
+        {{'a', 'b', 'c'}},
+        {{'d'}},
+    };
+    calc.ResetSegmentProbabilities(segments.size());
+
+    EXPECT_NEAR(calc.ComputeProbability(segments, 0).Min(), 0.75, 1e-12);
+    EXPECT_NEAR(calc.ComputeMinMergedProbability(segments, 0), 0.65, 1e-12);
+    ProbabilityBound merged =
+        calc.ComputeMergedProbability(segments, SegmentSet{0, 1});
+    EXPECT_NEAR(merged.Min(), 0.65, 1e-12);
+    EXPECT_LE(calc.ComputeMinMergedProbability(segments, 0), merged.Min());
+    EXPECT_LE(calc.ComputeMinMergedProbability(segments, 0), merged.Value());
+  }
+
+  // 2) Non-monotone Kounias saturation case:
+  //    {a,b,c,d} saturates via Dawson-Sankoff to [1.0, 1.0], whereas
+  //    {a,b,c,d,e} is [0.85, 0.85].
+  {
+    UnicodeFrequencies frequencies{
+        {{'z', 'z'}, 100}, {{'a', 'a'}, 45}, {{'b', 'b'}, 45}, {{'c', 'c'}, 45},
+        {{'d', 'd'}, 45},  {{'e', 'e'}, 45}, {{'a', 'b'}, 5},  {{'a', 'c'}, 5},
+        {{'a', 'd'}, 5},   {{'b', 'c'}, 5},  {{'b', 'd'}, 5},  {{'c', 'd'}, 5},
+        {{'a', 'e'}, 45},  {{'b', 'e'}, 45}, {{'c', 'e'}, 45}, {{'d', 'e'}, 45},
+    };
+    BigramProbabilityCalculator calc(std::move(frequencies));
+    std::vector<Segment> segments = {
+        {{'a', 'b', 'c', 'd'}},
+        {{'e'}},
+    };
+    calc.ResetSegmentProbabilities(segments.size());
+
+    EXPECT_DOUBLE_EQ(calc.ComputeProbability(segments, 0).Min(), 1.0);
+    EXPECT_NEAR(calc.ComputeMinMergedProbability(segments, 0), 0.85, 1e-12);
+    ProbabilityBound merged =
+        calc.ComputeMergedProbability(segments, SegmentSet{0, 1});
+    EXPECT_NEAR(merged.Min(), 0.85, 1e-12);
+    EXPECT_LE(calc.ComputeMinMergedProbability(segments, 0), merged.Min());
+  }
+
+  // 3) Monotone saturation (empty, max_single >= 1.0, max_pair >= 1.0) and
+  //    feature tags.
+  {
+    UnicodeFrequencies frequencies{
+        {{'z', 'z'}, 10000},
+        {{'x', 'x'}, 10000},  // single = 1.0
+        {{'y', 'y'}, 6000},
+        {{'w', 'w'}, 5000},
+        {{'y', 'w'}, 1000},   // pair = 0.6 + 0.5 - 0.1 = 1.0
+        {{'k', 'k'}, 1},      // 0.0001 (< feature tag probability 0.001)
+    };
+    BigramProbabilityCalculator calc(std::move(frequencies));
+
+    SubsetDefinition tagged{'k'};
+    tagged.feature_tags.insert(HB_TAG('l', 'i', 'g', 'a'));
+
+    std::vector<Segment> segments = {
+        {{}},          // 0: empty
+        {{'x'}},       // 1: max_single >= 1.0
+        {{'y', 'w'}},  // 2: max_pair >= 1.0
+        {tagged},      // 3: feature tag sets lower bound (0.001)
+    };
+    calc.ResetSegmentProbabilities(segments.size());
+
+    EXPECT_DOUBLE_EQ(calc.ComputeMinMergedProbability(segments, 0), 1.0);
+    EXPECT_DOUBLE_EQ(calc.ComputeMinMergedProbability(segments, 1), 1.0);
+    EXPECT_DOUBLE_EQ(calc.ComputeMinMergedProbability(segments, 2), 1.0);
+    EXPECT_DOUBLE_EQ(calc.ComputeMinMergedProbability(segments, 3), 0.001);
+  }
+}
+
 }  // namespace ift::freq

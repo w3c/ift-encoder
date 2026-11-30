@@ -99,6 +99,7 @@ BigramProbabilityCalculator::ComputeSegmentEntry(
   if (definition.Empty()) {
     entry.codepoints_bound = ProbabilityBound(1.0, 1.0);
     entry.bound = ProbabilityBound(1.0, 1.0);
+    entry.monotone_min_bound = 1.0;
     entry.saturated = true;
     return entry;
   }
@@ -156,6 +157,16 @@ BigramProbabilityCalculator::ComputeSegmentEntry(
   }
 
   entry.bound = ApplyFeatureTags(definition.feature_tags, entry.codepoints_bound);
+  if (entry.saturated) {
+    entry.monotone_min_bound = 1.0;
+  } else {
+    entry.monotone_min_bound =
+        ApplyFeatureTags(
+            definition.feature_tags,
+            ProbabilityBound(
+                std::max(entry.max_single_bound, entry.max_pair_bound), 1.0))
+            .Min();
+  }
   return entry;
 }
 
@@ -176,6 +187,11 @@ ProbabilityBound BigramProbabilityCalculator::ComputeProbability(
   return GetOrComputeSegmentEntry(segments, segment_index).bound;
 }
 
+double BigramProbabilityCalculator::ComputeMinMergedProbability(
+    absl::Span<const Segment> segments, segment_index_t segment_index) const {
+  return GetOrComputeSegmentEntry(segments, segment_index).monotone_min_bound;
+}
+
 ProbabilityBound BigramProbabilityCalculator::ComputeMergedProbability(
     absl::Span<const Segment> segments,
     const SegmentSet& segment_indices) const {
@@ -186,8 +202,11 @@ ProbabilityBound BigramProbabilityCalculator::ComputeMergedProbability(
     return ComputeProbability(segments, *segment_indices.min());
   }
 
-  // Note: this assumes that segments are all disjoint, which is enforced in
-  // ClosureGlyphSegmenter::CodepointToGlyphSegments().
+  // Note: the incremental cross-pair accumulation below assumes that segments
+  // are pairwise disjoint (enforced in ClosureGlyphSegmenter::ValidateInput).
+  // If segments do overlap (checked via all_codepoints.size() !=
+  // num_partial_totals), we fall back to computing on the deduplicated union so
+  // shared codepoints are not double-counted.
 
   // Like ComputeSegmentEntry() this also utilizes kounias bounds to compute
   // a probability bound. As a starting point we use the various totals
@@ -243,6 +262,16 @@ ProbabilityBound BigramProbabilityCalculator::ComputeMergedProbability(
 
   auto& cache_entry = cache_[all_codepoints];
   if (cache_entry.has_value()) {
+    return ApplyFeatureTags(feature_tags, *cache_entry);
+  }
+
+  if (all_codepoints.size() != num_partial_totals) {
+    // Segments share at least one codepoint; fall back to computing on the
+    // deduplicated union so shared codepoints are not double-counted and
+    // cache_[all_codepoints] is not poisoned.
+    SubsetDefinition union_def;
+    union_def.codepoints = all_codepoints;
+    cache_entry = ComputeSegmentEntry(union_def).codepoints_bound;
     return ApplyFeatureTags(feature_tags, *cache_entry);
   }
 
