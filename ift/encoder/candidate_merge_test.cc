@@ -2253,21 +2253,22 @@ TEST_F(CandidateMergeTest,
 
 TEST_F(CandidateMergeTest,
        ComputeCostDelta_BestCaseInertPair_NonMonotoneBigramLowerBoundNotFalselyCancelled) {
-  // Realizable 20-outcome distribution:
-  // {a,b,c} has [0.75, 0.90] (Value = 0.825, monotone min = 0.65), {d} has
-  // [0.45, 0.45], and {a,b,c,d} has [0.65, 0.75] (Value = 0.70).
+  // Realizable 20-outcome distribution with d == e:
+  // {a,b,c} has [0.75, 0.90] (Value = 0.825, monotone min = 0.65), {d,e} has
+  // [0.45, 0.45], and {a,b,c,d,e} has [0.65, 0.75] (Value = 0.70).
   // Early rejection in ComputeInertPairCostDelta<true> must use the monotone
   // min (0.65) rather than {a,b,c}.Min() (0.75).
   std::vector<Segment> segments = {
       {{'a', 'b', 'c'}},
-      {{'d'}},
+      {{'d', 'e'}},
   };
   SegmentSet all{0, 1};
 
   UnicodeFrequencies frequencies{
       {{'z', 'z'}, 20}, {{'a', 'a'}, 8}, {{'b', 'b'}, 8}, {{'c', 'c'}, 8},
-      {{'d', 'd'}, 9},  {{'a', 'b'}, 3}, {{'a', 'c'}, 3}, {{'b', 'c'}, 3},
-      {{'a', 'd'}, 6},  {{'b', 'd'}, 6}, {{'c', 'd'}, 6},
+      {{'d', 'd'}, 9},  {{'e', 'e'}, 9}, {{'a', 'b'}, 3}, {{'a', 'c'}, 3},
+      {{'b', 'c'}, 3},  {{'a', 'd'}, 6}, {{'b', 'd'}, 6}, {{'c', 'd'}, 6},
+      {{'a', 'e'}, 6},  {{'b', 'e'}, 6}, {{'c', 'e'}, 6}, {{'d', 'e'}, 9},
   };
 
   ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
