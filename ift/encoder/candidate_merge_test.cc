@@ -2251,4 +2251,74 @@ TEST_F(CandidateMergeTest,
   EXPECT_NEAR(*exact_delta, expected_exact, 1e-9);
 }
 
+TEST_F(CandidateMergeTest,
+       ComputeCostDelta_BestCaseInertPair_NonMonotoneBigramLowerBoundNotFalselyCancelled) {
+  // Realizable 20-outcome distribution:
+  // {a,b,c} has [0.75, 0.90] (Value = 0.825, monotone min = 0.65), {d} has
+  // [0.45, 0.45], and {a,b,c,d} has [0.65, 0.75] (Value = 0.70).
+  // Early rejection in ComputeInertPairCostDelta<true> must use the monotone
+  // min (0.65) rather than {a,b,c}.Min() (0.75).
+  std::vector<Segment> segments = {
+      {{'a', 'b', 'c'}},
+      {{'d'}},
+  };
+  SegmentSet all{0, 1};
+
+  UnicodeFrequencies frequencies{
+      {{'z', 'z'}, 20}, {{'a', 'a'}, 8}, {{'b', 'b'}, 8}, {{'c', 'c'}, 8},
+      {{'d', 'd'}, 9},  {{'a', 'b'}, 3}, {{'a', 'c'}, 3}, {{'b', 'c'}, 3},
+      {{'a', 'd'}, 6},  {{'b', 'd'}, 6}, {{'c', 'd'}, 6},
+  };
+
+  ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
+  auto context = SegmentationContext::InitializeSegmentationContext(
+      roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
+      segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
+      resolver);
+  ASSERT_TRUE(context.ok()) << context.status();
+  ASSERT_TRUE(context->InertSegments().contains(0));
+  ASSERT_TRUE(context->InertSegments().contains(1));
+
+  Merger merger = *Merger::New(
+      *context,
+      MergeStrategy::CostBased(
+          *ProbabilityProfile::Bigram(std::move(frequencies)), 75, 4),
+      all, all);
+
+  const auto& groupings = context->glyph_groupings;
+  ASSERT_FALSE(groupings.ExclusiveGlyphs(0).empty());
+  ASSERT_FALSE(groupings.ExclusiveGlyphs(1).empty());
+
+  MockPatchSizeCache* size_cache = new MockPatchSizeCache();
+  size_cache->SetPatchSize(groupings.ExclusiveGlyphs(0), 200);
+  size_cache->SetPatchSize(groupings.ExclusiveGlyphs(1), 200);
+  context->patch_size_cache.reset(size_cache);
+
+  EXPECT_NEAR(*merger.AggregateProbability(0), 0.825, 1e-12);
+  EXPECT_NEAR(*merger.MinAggregateProbability(0), 0.65, 1e-12);
+  EXPECT_NEAR(*merger.AggregateProbability(1), 0.45, 1e-12);
+  EXPECT_NEAR(*merger.MinAggregateProbability(1), 0.45, 1e-12);
+
+  // Best-case merged size = 200 + 0.5 * 200 = 300 (+ 75 overhead = 375).
+  // Actual best-case delta:
+  //   -(0.825 + 0.45) * 275 + 0.70 * 375 = -350.625 + 262.5 = -88.125.
+  auto unpruned_delta =
+      CandidateMerge::ComputeCostDelta<true>(merger, {0, 1}, std::nullopt);
+  ASSERT_TRUE(unpruned_delta.ok()) << unpruned_delta.status();
+  EXPECT_NEAR(*unpruned_delta, -88.125, 1e-9);
+
+  // With the old non-monotone 0.75 min bound, the pre-filter predicted
+  // -350.625 + 0.75 * 375 = -69.375 > -80.0 and would have falsely cancelled.
+  auto not_cancelled =
+      CandidateMerge::ComputeCostDelta<true>(merger, {0, 1}, -80.0);
+  ASSERT_TRUE(not_cancelled.ok()) << not_cancelled.status();
+  EXPECT_NEAR(*not_cancelled, -88.125, 1e-9);
+
+  // Monotone min bound (0.65) predicts -350.625 + 0.65 * 375 = -106.875,
+  // which still prunes cleanly when delta_to_beat = -120.0.
+  auto cancelled =
+      CandidateMerge::ComputeCostDelta<true>(merger, {0, 1}, -120.0);
+  EXPECT_TRUE(absl::IsCancelled(cancelled.status()));
+}
+
 }  // namespace ift::encoder

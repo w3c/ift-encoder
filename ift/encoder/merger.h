@@ -150,9 +150,9 @@ class Merger {
     return ComputeAndCacheAggregateProbability(segment_index);
   }
 
-  // Computes the lower-bound aggregate probability (sum of ProbabilityBound::Min
-  // across profiles) for the segment at segment_index, using cached segment
-  // probabilities when available.
+  // Computes a monotone lower-bound aggregate probability for any merge
+  // containing segment_index (sum of ComputeMinMergedProbability across
+  // profiles), using cached segment probabilities when available.
   absl::StatusOr<double> MinAggregateProbability(
       segment_index_t segment_index) const {
     if (cached_min_agg_prob_.at(segment_index) >= 0.0) {

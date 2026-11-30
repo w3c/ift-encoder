@@ -75,11 +75,9 @@ namespace ift::encoder {
 // be found in ../../docs/segmenter.md.
 
 Status CheckForDisjointCodepoints(
-    const std::vector<SubsetDefinition>& subset_definitions,
-    const SegmentSet& segments) {
+    const std::vector<SubsetDefinition>& subset_definitions) {
   CodepointSet union_of_codepoints;
-  for (segment_index_t s : segments) {
-    const auto& def = subset_definitions[s];
+  for (const auto& def : subset_definitions) {
     if (def.codepoints.intersects(union_of_codepoints)) {
       return absl::InvalidArgumentError(
           "Input subset definitions must have disjoint codepoint sets when "
@@ -577,7 +575,8 @@ Status ClosureGlyphSegmenter::ValidateInput(
 
   for (const auto& [segments, strategy] : merge_groups) {
     if (strategy.UseCosts()) {
-      TRYV(CheckForDisjointCodepoints(subset_definitions, segments));
+      TRYV(CheckForDisjointCodepoints(subset_definitions));
+      break;
     }
   }
 

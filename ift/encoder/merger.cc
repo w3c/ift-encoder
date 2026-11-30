@@ -37,10 +37,11 @@ StatusOr<double> Merger::ComputeAndCacheAggregateProbability(
   double min_total = 0.0;
   const auto& segments = Context().SegmentationInfo().Segments();
   for (const auto& profile : strategy_.ProbabilityProfiles()) {
-    auto bound =
-        TRY(profile.Calculator())->ComputeProbability(segments, segment_index);
+    const auto* calculator = TRY(profile.Calculator());
+    auto bound = calculator->ComputeProbability(segments, segment_index);
     total += bound.Value();
-    min_total += bound.Min();
+    min_total +=
+        calculator->ComputeMinMergedProbability(segments, segment_index);
   }
   cached_agg_prob_.at(segment_index) = total;
   cached_min_agg_prob_.at(segment_index) = min_total;
