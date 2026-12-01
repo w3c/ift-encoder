@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "absl/log/log.h"
+#include "absl/status/status.h"
 #include "ift/common/font_helper.h"
 #include "ift/common/hb_set_unique_ptr.h"
 #include "ift/common/int_set.h"
@@ -39,12 +40,24 @@ namespace ift::encoder {
 
 Status DependencyClosure::InitFontChanged(const SegmentSet& segments) {
   VLOG(1) << "DependencyClosure::InitFontChanged()";
+  if (is_immutable_) {
+    return absl::FailedPreconditionError(
+        "Cannot change init font on an immutable DependencyClosure.");
+  }
+  if (init_font_caches_released_) {
+    return absl::FailedPreconditionError(
+        "Cannot change init font after init caches have been released.");
+  }
 
   return InitNodeConditionsCache(segments);
 }
 
 Status DependencyClosure::SegmentsMerged(segment_index_t base_segment,
                                          const SegmentSet& segments) {
+  if (is_immutable_) {
+    return absl::FailedPreconditionError(
+        "Cannot merge segments on an immutable DependencyClosure.");
+  }
   if (!segmentation_info_->SegmentsAreDisjoint()) {
     // Non-disjoint segments requires more extensive invalidation provided
     // by init font changed.
@@ -60,6 +73,14 @@ Status DependencyClosure::SegmentsMerged(segment_index_t base_segment,
 
 Status DependencyClosure::SegmentsReset() {
   VLOG(1) << "DependencyClosure::SegmentsReset()";
+  if (is_immutable_) {
+    return absl::FailedPreconditionError(
+        "Cannot reset segments on an immutable DependencyClosure.");
+  }
+  if (init_font_caches_released_) {
+    return absl::FailedPreconditionError(
+        "Cannot reset segments after init caches have been released.");
+  }
   incoming_edges_cache_[0].reset();
   init_font_nodes_.clear();
   node_condition_cache_.clear();
@@ -67,6 +88,17 @@ Status DependencyClosure::SegmentsReset() {
     cache.clear();
   }
   return InitNodeConditionsCache(SegmentSet::all());
+}
+
+void DependencyClosure::ReleaseInitFontCaches() {
+  // Assigning empty containers guarantees backing arrays are freed.
+  for (auto& cache : phase_node_condition_cache_) {
+    cache = {};
+  }
+  incoming_edges_cache_ = {};
+  init_font_nodes_ = {};
+  last_seen_full_closure_size_ = std::nullopt;
+  init_font_caches_released_ = true;
 }
 
 Status DependencyClosure::InitNodeConditionsCache(
@@ -515,6 +547,11 @@ StatusOr<flat_hash_set<Node>> DependencyClosure::InitFontNodes(
 StatusOr<const flat_hash_map<Node, std::vector<EdgeConditionsCnf>>&>
 DependencyClosure::IncomingEdgesForClosurePhase(
     uint32_t phase, bool full_recalc, const flat_hash_set<Node>* node_filter) {
+
+  if (init_font_caches_released_) {
+    return absl::FailedPreconditionError("Cannot IncomingEdgesForClosurePhase after init caches have been released.");
+  }
+
   enum UpdateType { None, Partial, Full };
 
   hb_tag_t table = DependencyGraph::kClosurePhaseTable[phase];
@@ -563,6 +600,11 @@ DependencyClosure::IncomingEdgesForClosurePhase(
 
 Status DependencyClosure::UpdateAllNodeConditions(
     const SegmentSet& changed_segments) {
+
+  if (init_font_caches_released_) {
+    return absl::FailedPreconditionError("Cannot UpdateAllNodeConditions after init caches have been released.");
+  }
+
   // In rare cases the full closure can grow after an init font definition
   // change, if that happens we need to recompute all incoming edges to capture
   // new edges from the change.
@@ -595,8 +637,13 @@ Status DependencyClosure::UpdateAllNodeConditions(
   // either existing or new condition calculations.
   TRYV(InitializeConditions(node_condition_cache_, changed_segments,
                             new_init_nodes));
-  for (uint32_t phase : phases) {
-    TRYV(InitializeConditions(phase_node_condition_cache_[phase],
+  if (!is_immutable_) {
+    for (uint32_t phase : phases) {
+      TRYV(InitializeConditions(phase_node_condition_cache_[phase],
+                                changed_segments, new_init_nodes));
+    }
+  } else if (!phases.empty()) {
+    TRYV(InitializeConditions(phase_node_condition_cache_[*phases.begin()],
                               changed_segments, new_init_nodes));
   }
 
@@ -607,32 +654,45 @@ Status DependencyClosure::UpdateAllNodeConditions(
     auto next_phase = phases.lower_bound(phase);
     next_phase++;
 
-    const auto& incoming_edges = TRY(IncomingEdgesForClosurePhase(
-        phase, full_closure_changed, &reachable_with_changed_init_nodes));
+    {
+      const auto& incoming_edges = TRY(IncomingEdgesForClosurePhase(
+          phase, full_closure_changed, &reachable_with_changed_init_nodes));
 
-    if (DependencyGraph::IsSinglePassClosurePhase(table)) {
-      if (!prev_phase.has_value()) {
-        return absl::InternalError(
-            "Single-pass closure phase cannot be the first active phase.");
+      if (DependencyGraph::IsSinglePassClosurePhase(table)) {
+        if (!prev_phase.has_value()) {
+          return absl::InternalError(
+              "Single-pass closure phase cannot be the first active phase.");
+        }
+        TRYV(PropagateConditionsSinglePass(
+            incoming_edges, reachable, phase_node_condition_cache_[*prev_phase],
+            phase_node_condition_cache_[phase], modified));
+      } else {
+        auto sccs = TRY(graph_.StronglyConnectedComponents(
+            {table}, DependencyGraph::kClosurePhaseNodeFilter[phase],
+            &reachable));
+
+        TRYV(PropagateConditions(incoming_edges, sccs,
+                                 phase_node_condition_cache_[phase], modified));
       }
-      TRYV(PropagateConditionsSinglePass(
-          incoming_edges, reachable, phase_node_condition_cache_[*prev_phase],
-          phase_node_condition_cache_[phase], modified));
-    } else {
-      auto sccs = TRY(graph_.StronglyConnectedComponents(
-          {table}, DependencyGraph::kClosurePhaseNodeFilter[phase],
-          &reachable));
+    }
 
-      TRYV(PropagateConditions(incoming_edges, sccs,
-                               phase_node_condition_cache_[phase], modified));
+    if (is_immutable_) {
+      incoming_edges_cache_.erase(phase);
+      if (prev_phase.has_value()) {
+        phase_node_condition_cache_[*prev_phase] = {};
+      }
     }
 
     // Transfer the modified conditions forward to the next phase (or final
     // output)
-    flat_hash_map<dep_graph::Node, ConditionAndSegments>* next_phase_conditions =
-        &node_condition_cache_;
+    flat_hash_map<dep_graph::Node, ConditionAndSegments>*
+        next_phase_conditions = &node_condition_cache_;
     if (next_phase != phases.end()) {
       next_phase_conditions = &phase_node_condition_cache_[*next_phase];
+      if (is_immutable_) {
+        TRYV(InitializeConditions(*next_phase_conditions, changed_segments,
+                                  new_init_nodes));
+      }
     }
     for (const auto& n : modified) {
       next_phase_conditions->insert_or_assign<>(
@@ -640,6 +700,10 @@ Status DependencyClosure::UpdateAllNodeConditions(
     }
 
     prev_phase = phase;
+  }
+
+  if (is_immutable_) {
+    ReleaseInitFontCaches();
   }
 
   return absl::OkStatus();

@@ -3,6 +3,7 @@
 #include <memory>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "gtest/gtest.h"
 #include "ift/common/bazel_data_file_resolver.h"
 #include "ift/common/font_data.h"
@@ -1559,6 +1560,102 @@ TEST_F(DependencyClosureTest, ChainContextFormat2SharedRuleDifferentLookahead) {
   GlyphSet mem_and_taw = ActivatedGlyphs({1, 2});
   EXPECT_TRUE(mem_and_taw.contains(19 /* MemIni.L */));
   EXPECT_TRUE(mem_and_taw.contains(20 /* MemMed.L */));
+}
+
+TEST_F(DependencyClosureTest, ReleaseInitFontCaches_SegmentsMergedWorks) {
+  Reconfigure(WithDefaultFeatures(), {
+                                         /* 0 */ {{'a'}},
+                                         /* 1 */ {{'f'}},
+                                         /* 2 */ {{'i'}},
+                                     });
+
+  dependency_closure->ReleaseInitFontCaches();
+
+  segmentation_info->AssignMergedSegment(1, {2}, Segment{{'f', 'i'}});
+  Status s = dependency_closure->SegmentsMerged(1, {1, 2});
+  ASSERT_TRUE(s.ok()) << s;
+
+  auto expected =
+      DependencyClosure::Create(segmentation_info.get(), face.get(), *resolver);
+  ASSERT_TRUE(expected.ok()) << expected.status();
+
+  EXPECT_EQ(dependency_closure->AllGlyphConditions(),
+            (*expected)->AllGlyphConditions());
+  EXPECT_EQ(dependency_closure->AllGlyphInteractingSegments(),
+            (*expected)->AllGlyphInteractingSegments());
+  EXPECT_EQ(dependency_closure->InertSegments(), (*expected)->InertSegments());
+  EXPECT_EQ(dependency_closure->SegmentsToAffectedGlyphs({1}),
+            (*expected)->SegmentsToAffectedGlyphs({1}));
+}
+
+TEST_F(DependencyClosureTest,
+       ReleaseInitFontCaches_FailsOnInitCacheOperations) {
+  Reconfigure(WithDefaultFeatures(), {
+                                         /* 0 */ {{'a'}},
+                                         /* 1 */ {{'f'}},
+                                         /* 2 */ {{'i'}},
+                                     });
+
+  dependency_closure->ReleaseInitFontCaches();
+
+  EXPECT_TRUE(
+      absl::IsFailedPrecondition(dependency_closure->InitFontChanged({1})));
+  EXPECT_TRUE(absl::IsFailedPrecondition(dependency_closure->SegmentsReset()));
+
+  // Non-disjoint SegmentsMerged delegates to InitFontChanged and also fails.
+  Reconfigure(WithDefaultFeatures(), {
+                                         /* 0 */ {{'a', 'b'}},
+                                         /* 1 */ {{'b', 'c'}},
+                                     });
+  dependency_closure->ReleaseInitFontCaches();
+  EXPECT_TRUE(absl::IsFailedPrecondition(
+      dependency_closure->SegmentsMerged(0, {0, 1})));
+}
+
+TEST_F(DependencyClosureTest, CreateImmutable) {
+  auto verify_equivalence = [&](hb_face_t* test_face,
+                                std::vector<Segment> test_segments) {
+    auto cache = *GlyphClosureCache::Create(test_face, *resolver);
+    auto info_mutable = *RequestedSegmentationInformation::Create(
+        test_segments, WithDefaultFeatures(), *cache);
+    auto info_immutable = *RequestedSegmentationInformation::Create(
+        test_segments, WithDefaultFeatures(), *cache);
+
+    auto mutable_closure =
+        *DependencyClosure::Create(info_mutable.get(), test_face, *resolver);
+    auto immutable_closure = *DependencyClosure::CreateImmutable(
+        info_immutable.get(), test_face, *resolver);
+
+    EXPECT_EQ(immutable_closure->AllGlyphConditions(),
+              mutable_closure->AllGlyphConditions());
+    EXPECT_EQ(immutable_closure->AllGlyphInteractingSegments(),
+              mutable_closure->AllGlyphInteractingSegments());
+    EXPECT_EQ(immutable_closure->AlwaysTrueGlyphs(),
+              mutable_closure->AlwaysTrueGlyphs());
+    EXPECT_EQ(immutable_closure->InertSegments(),
+              mutable_closure->InertSegments());
+
+    EXPECT_TRUE(absl::IsFailedPrecondition(
+        immutable_closure->InitFontChanged(SegmentSet::all())));
+    EXPECT_TRUE(absl::IsFailedPrecondition(immutable_closure->SegmentsReset()));
+    EXPECT_TRUE(absl::IsFailedPrecondition(
+        immutable_closure->SegmentsMerged(0, {0, 1})));
+  };
+
+  verify_equivalence(face.get(), {
+                                     /* 0 */ {{'a'}},
+                                     /* 1 */ {{'f'}},
+                                     /* 2 */ {{'i'}},
+                                     /* 3 */ {{'('}},
+                                     /* 4 */ {{')'}},
+                                 });
+
+  hb_face_unique_ptr math_face =
+      from_file("ift/common/testdata/NotoSansMath-Regular.subset.ttf");
+  verify_equivalence(math_face.get(), {
+                                          /* 0 */ {{0x222B}},  // uni222B
+                                          /* 1 */ {{0x2044}},  // fraction
+                                      });
 }
 
 }  // namespace ift::encoder
