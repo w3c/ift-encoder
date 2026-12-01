@@ -33,14 +33,21 @@ class DependencyClosure {
   static absl::StatusOr<std::unique_ptr<DependencyClosure>> Create(
       const RequestedSegmentationInformation* segmentation_info,
       hb_face_t* face, const ift::common::DataFileResolver& resolver) {
-    dep_graph::DependencyGraph graph = TRY(
-        dep_graph::DependencyGraph::Create(segmentation_info, face, resolver));
-    auto result = std::unique_ptr<DependencyClosure>(
-        new DependencyClosure(std::move(graph), segmentation_info, face));
+    return CreateInternal(segmentation_info, face, resolver,
+                          /*is_immutable=*/false);
+  }
 
-    TRYV(result->InitFontChanged(ift::common::SegmentSet::all()));
-
-    return result;
+  // Alternative to Create() where the DependencyClosure is immutable:
+  // Segment and init font definitions cannot be changed after creation.
+  //
+  // The immutable version drops internal caches used to support mutation and can
+  // use significantly less memory as a result. Calling any mutation method
+  // (InitFontChanged, SegmentsMerged, SegmentsReset) returns FailedPreconditionError.
+  static absl::StatusOr<std::unique_ptr<DependencyClosure>> CreateImmutable(
+      const RequestedSegmentationInformation* segmentation_info,
+      hb_face_t* face, const ift::common::DataFileResolver& resolver) {
+    return CreateInternal(segmentation_info, face, resolver,
+                          /*is_immutable=*/true);
   }
 
   // Extracts the full activations conditions (as specified by the dependency
@@ -96,6 +103,12 @@ class DependencyClosure {
                               const ift::common::SegmentSet& segments);
 
   absl::Status SegmentsReset();
+
+  // Releases caches only needed for incremental InitFontChanged() updates
+  // Disjoint SegmentsMerged() updates continue to work normally; calling
+  // InitFontChanged(), SegmentsReset(), or non-disjoint SegmentsMerged()
+  // afterwards returns FailedPreconditionError.
+  void ReleaseInitFontCaches();
 
   // The collection of SegmentsThatInteractWith(...) methods are used to
   // locate segments that have interactions with unicodes/features/glyphs.
@@ -190,12 +203,26 @@ class DependencyClosure {
           output_conditions,
       absl::flat_hash_set<dep_graph::Node>& modified) const;
 
+  static absl::StatusOr<std::unique_ptr<DependencyClosure>> CreateInternal(
+      const RequestedSegmentationInformation* segmentation_info,
+      hb_face_t* face, const ift::common::DataFileResolver& resolver,
+      bool is_immutable) {
+    dep_graph::DependencyGraph graph = TRY(
+        dep_graph::DependencyGraph::Create(segmentation_info, face, resolver));
+    auto result = std::unique_ptr<DependencyClosure>(new DependencyClosure(
+        std::move(graph), segmentation_info, face, is_immutable));
+
+    TRYV(result->InitNodeConditionsCache(ift::common::SegmentSet::all()));
+    return result;
+  }
+
   DependencyClosure(dep_graph::DependencyGraph&& graph,
                     const RequestedSegmentationInformation* segmentation_info,
-                    hb_face_t* face)
+                    hb_face_t* face, bool is_immutable = false)
       : segmentation_info_(segmentation_info),
         original_face_(ift::common::make_hb_face(hb_face_reference(face))),
-        graph_(std::move(graph)) {}
+        graph_(std::move(graph)),
+        is_immutable_(is_immutable) {}
 
   absl::Status InitNodeConditionsCache(
       const common::SegmentSet& changed_segments);
@@ -237,6 +264,9 @@ class DependencyClosure {
   // Cache of previously processed InitFont nodes, used to determine newly added
   // init items.
   absl::flat_hash_set<dep_graph::Node> init_font_nodes_;
+
+  bool is_immutable_ = false;
+  bool init_font_caches_released_ = false;
 };
 
 }  // namespace ift::encoder

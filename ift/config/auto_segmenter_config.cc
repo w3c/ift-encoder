@@ -401,7 +401,8 @@ static Status GroupInteractingScripts(
       TRY(RequestedSegmentationInformation::Create(
           std::move(segments), init_segment, *closure_cache));
   std::unique_ptr<DependencyClosure> dependency_closure =
-      TRY(DependencyClosure::Create(segmentation_info.get(), face, resolver));
+      TRY(DependencyClosure::CreateImmutable(segmentation_info.get(), face,
+                                             resolver));
 
   GlyphPartition ungrouped_partition(ungrouped_list.size());
   flat_hash_map<uint32_t, IntSet> ungrouped_to_scripts;
