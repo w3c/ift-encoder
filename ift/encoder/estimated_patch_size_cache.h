@@ -1,11 +1,15 @@
 #ifndef IFT_ENCODER_ESTIMATED_PATCH_SIZE_CACHE_H_
 #define IFT_ENCODER_ESTIMATED_PATCH_SIZE_CACHE_H_
 
+#include <cstdint>
 #include <memory>
+#include <utility>
+#include <vector>
 
 #include "absl/status/statusor.h"
-#include "ift/common/font_data.h"
+#include "hb.h"
 #include "ift/common/int_set.h"
+#include "ift/common/try.h"
 #include "ift/encoder/patch_size_cache.h"
 
 namespace ift::encoder {
@@ -19,15 +23,11 @@ class EstimatedPatchSizeCache : public PatchSizeCache {
  public:
   static absl::StatusOr<std::unique_ptr<PatchSizeCache>> New(hb_face_t* face) {
     double compression_ratio = TRY(EstimateCompressionRatio(face));
-    return std::unique_ptr<PatchSizeCache>(
-        new EstimatedPatchSizeCache(face, compression_ratio));
+    return New(face, compression_ratio);
   }
 
-  static std::unique_ptr<PatchSizeCache> New(hb_face_t* face,
-                                             double compression_ratio) {
-    return std::unique_ptr<PatchSizeCache>(
-        new EstimatedPatchSizeCache(face, compression_ratio));
-  }
+  static absl::StatusOr<std::unique_ptr<PatchSizeCache>> New(
+      hb_face_t* face, double compression_ratio);
 
   absl::StatusOr<uint32_t> GetPatchSize(
       const ift::common::GlyphSet& gids) override;
@@ -40,15 +40,15 @@ class EstimatedPatchSizeCache : public PatchSizeCache {
       hb_face_t* original_face);
 
  private:
-  explicit EstimatedPatchSizeCache(hb_face_t* original_face,
-                                   double compression_ratio)
-      : face_(ift::common::make_hb_face(hb_face_reference(original_face))),
-        compression_ratio_(compression_ratio),
-        cache_() {}
+  EstimatedPatchSizeCache(std::vector<uint32_t> glyph_data_sizes,
+                          uint32_t table_count, double compression_ratio)
+      : glyph_data_sizes_(std::move(glyph_data_sizes)),
+        table_count_(table_count),
+        compression_ratio_(compression_ratio) {}
 
-  ift::common::hb_face_unique_ptr face_;
+  std::vector<uint32_t> glyph_data_sizes_;
+  uint32_t table_count_;
   double compression_ratio_;
-  absl::flat_hash_map<ift::common::GlyphSet, uint32_t> cache_;
 };
 
 }  // namespace ift::encoder

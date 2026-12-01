@@ -563,8 +563,10 @@ cc_test(
         ":segmentation_context",
         "//ift/common",
         "//ift/common:test_font_loader",
+        "@abseil-cpp//absl/status",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
+        "@harfbuzz",
     ],
 )
 
@@ -581,6 +583,7 @@ cc_test(
         ":segmentation_info",
         "//ift/common",
         "//ift/common:test_font_loader",
+        "@abseil-cpp//absl/status",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
         "@harfbuzz",
