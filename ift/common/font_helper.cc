@@ -4,6 +4,7 @@
 #include <optional>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "absl/container/btree_set.h"
 #include "absl/container/flat_hash_map.h"
@@ -167,6 +168,44 @@ StatusOr<IndexedTableReader> CreateGvarReader(const hb_face_t* face) {
                             IndexedDataReader<uint16_t, 2>(offsets, data));
 }
 
+struct GlyphOutlineSizeReader {
+  static StatusOr<GlyphOutlineSizeReader> Create(hb_face_t* face) {
+    flat_hash_set<hb_tag_t> tags = FontHelper::GetTags(face);
+    GlyphOutlineSizeReader reader;
+    if (tags.contains(FontHelper::kGlyf)) {
+      reader.glyf_reader.emplace(TRY(CreateGlyfReader(face)));
+    }
+    if (tags.contains(FontHelper::kGvar)) {
+      reader.gvar_reader.emplace(TRY(CreateGvarReader(face)));
+    }
+    reader.has_cff = tags.contains(FontHelper::kCFF);
+    reader.has_cff2 = tags.contains(FontHelper::kCFF2);
+    return reader;
+  }
+
+  StatusOr<uint32_t> DataSize(hb_face_t* face, uint32_t gid) const {
+    uint32_t total = 0;
+    if (glyf_reader.has_value()) {
+      total += TRY(glyf_reader->DataFor(gid)).size();
+    }
+    if (gvar_reader.has_value()) {
+      total += TRY(gvar_reader->DataFor(gid)).size();
+    }
+    if (has_cff) {
+      total += FontHelper::CffData(face, gid).size();
+    }
+    if (has_cff2) {
+      total += FontHelper::Cff2Data(face, gid).size();
+    }
+    return total;
+  }
+
+  std::optional<IndexedTableReader> glyf_reader;
+  std::optional<IndexedTableReader> gvar_reader;
+  bool has_cff = false;
+  bool has_cff2 = false;
+};
+
 }  // namespace
 
 absl::StatusOr<string_view> FontHelper::GlyfData(const hb_face_t* face,
@@ -201,41 +240,29 @@ StatusOr<uint32_t> FontHelper::TotalGlyphData(hb_face_t* face,
     return 0;
   }
 
-  flat_hash_set<hb_tag_t> tags = FontHelper::GetTags(face);
-
-  std::optional<IndexedTableReader> glyf_reader;
-  if (tags.contains(FontHelper::kGlyf)) {
-    glyf_reader.emplace(TRY(CreateGlyfReader(face)));
-  }
-
-  std::optional<IndexedTableReader> gvar_reader;
-  if (tags.contains(FontHelper::kGvar)) {
-    gvar_reader.emplace(TRY(CreateGvarReader(face)));
-  }
-
-  bool has_cff = tags.contains(FontHelper::kCFF);
-  bool has_cff2 = tags.contains(FontHelper::kCFF2);
+  GlyphOutlineSizeReader reader = TRY(GlyphOutlineSizeReader::Create(face));
 
   uint32_t total = 0;
   for (uint32_t gid : gids) {
-    if (glyf_reader.has_value()) {
-      total += TRY(glyf_reader->DataFor(gid)).size();
-    }
-
-    if (gvar_reader.has_value()) {
-      total += TRY(gvar_reader->DataFor(gid)).size();
-    }
-
-    if (has_cff) {
-      total += FontHelper::CffData(face, gid).size();
-    }
-
-    if (has_cff2) {
-      total += FontHelper::Cff2Data(face, gid).size();
-    }
+    total += TRY(reader.DataSize(face, gid));
   }
 
   return total;
+}
+
+StatusOr<std::vector<uint32_t>> FontHelper::GlyphDataSizes(hb_face_t* face) {
+  uint32_t glyph_count = hb_face_get_glyph_count(face);
+  std::vector<uint32_t> sizes(glyph_count, 0);
+  if (glyph_count == 0) {
+    return sizes;
+  }
+
+  GlyphOutlineSizeReader reader = TRY(GlyphOutlineSizeReader::Create(face));
+  for (uint32_t gid = 0; gid < glyph_count; ++gid) {
+    sizes[gid] = TRY(reader.DataSize(face, gid));
+  }
+
+  return sizes;
 }
 
 StatusOr<GlyphSet> FontHelper::EmptyGlyphs(hb_face_t* face,

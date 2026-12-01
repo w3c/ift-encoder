@@ -690,6 +690,47 @@ TEST_F(FontHelperTest, TotalGlyphData_Cff2) {
   ASSERT_EQ(*size, expected);
 }
 
+TEST_F(FontHelperTest, GlyphDataSizes_GlyfGvar) {
+  auto sizes = FontHelper::GlyphDataSizes(roboto_vf.get());
+  ASSERT_TRUE(sizes.ok()) << sizes.status();
+  ASSERT_EQ(sizes->size(), hb_face_get_glyph_count(roboto_vf.get()));
+
+  for (uint32_t gid : {0u, 1u, 4u, 5u, 78u, 83u, 95u}) {
+    uint32_t expected = FontHelper::GlyfData(roboto_vf.get(), gid)->size() +
+                        FontHelper::GvarData(roboto_vf.get(), gid)->size();
+    EXPECT_EQ((*sizes)[gid], expected) << "gid " << gid;
+  }
+
+  auto total =
+      FontHelper::TotalGlyphData(roboto_vf.get(), GlyphSet{78, 83, 95});
+  ASSERT_TRUE(total.ok()) << total.status();
+  EXPECT_EQ((*sizes)[78] + (*sizes)[83] + (*sizes)[95], *total);
+}
+
+TEST_F(FontHelperTest, GlyphDataSizes_Cff) {
+  auto sizes = FontHelper::GlyphDataSizes(noto_sans_jp_otf.get());
+  ASSERT_TRUE(sizes.ok()) << sizes.status();
+  ASSERT_EQ(sizes->size(), hb_face_get_glyph_count(noto_sans_jp_otf.get()));
+
+  for (uint32_t gid : {0u, 2u, 78u, 83u, 95u}) {
+    EXPECT_EQ((*sizes)[gid],
+              FontHelper::CffData(noto_sans_jp_otf.get(), gid).size())
+        << "gid " << gid;
+  }
+}
+
+TEST_F(FontHelperTest, GlyphDataSizes_Cff2) {
+  auto sizes = FontHelper::GlyphDataSizes(noto_sans_vf_jp_otf.get());
+  ASSERT_TRUE(sizes.ok()) << sizes.status();
+  ASSERT_EQ(sizes->size(), hb_face_get_glyph_count(noto_sans_vf_jp_otf.get()));
+
+  for (uint32_t gid : {0u, 1u, 34u, 35u, 46u}) {
+    EXPECT_EQ((*sizes)[gid],
+              FontHelper::Cff2Data(noto_sans_vf_jp_otf.get(), gid).size())
+        << "gid " << gid;
+  }
+}
+
 TEST_F(FontHelperTest, EmptyGlyphs_EmptyInput) {
   auto empty = FontHelper::EmptyGlyphs(roboto.get(), {});
   ASSERT_TRUE(empty.ok()) << empty.status();
