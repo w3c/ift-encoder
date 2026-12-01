@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 
+#include "absl/status/status.h"
 #include "gtest/gtest.h"
 #include "hb-subset.h"
 #include "hb.h"
@@ -132,6 +133,15 @@ TEST_F(Woff2PatchSizeCacheTest, EstimatedWoff2PatchSizeCache) {
   double observed_ratio_b =
       (double)(est_b - base_overhead) / (double)raw_b;
   EXPECT_NEAR(observed_ratio_b, ratio, 0.02);
+
+  auto direct =
+      *EstimatedWoff2PatchSizeCache::New(roboto.get(), base_overhead, ratio);
+  EXPECT_EQ(*direct->GetPatchSize(patch_a), est_a);
+  EXPECT_EQ(*direct->GetPatchSize(patch_b), est_b);
+
+  uint32_t oob_gid = hb_face_get_glyph_count(roboto.get());
+  auto oob_size = direct->GetPatchSize(GlyphSet{oob_gid});
+  EXPECT_TRUE(absl::IsNotFound(oob_size.status())) << oob_size.status();
 }
 
 }  // namespace ift::encoder

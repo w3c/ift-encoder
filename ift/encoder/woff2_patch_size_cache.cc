@@ -1,11 +1,14 @@
 #include "ift/encoder/woff2_patch_size_cache.h"
 
 #include <cstdint>
+#include <memory>
 #include <utility>
+#include <vector>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "hb-subset.h"
 #include "hb.h"
 #include "ift/common/font_data.h"
@@ -95,20 +98,27 @@ StatusOr<uint32_t> Woff2PatchSizeCache::GetPatchSize(const GlyphSet& gids) {
   return size;
 }
 
+StatusOr<std::unique_ptr<PatchSizeCache>> EstimatedWoff2PatchSizeCache::New(
+    hb_face_t* face, uint32_t base_woff2_overhead, double compression_ratio) {
+  std::vector<uint32_t> glyph_data_sizes =
+      TRY(FontHelper::GlyphDataSizes(face));
+  return std::unique_ptr<PatchSizeCache>(new EstimatedWoff2PatchSizeCache(
+      std::move(glyph_data_sizes), base_woff2_overhead, compression_ratio));
+}
+
 StatusOr<uint32_t> EstimatedWoff2PatchSizeCache::GetPatchSize(
     const GlyphSet& gids) {
-  auto it = cache_.find(gids);
-  if (it != cache_.end()) {
-    return it->second;
+  uint32_t uncompressed_outline_size = 0;
+  for (uint32_t gid : gids) {
+    if (gid >= glyph_data_sizes_.size()) {
+      return absl::NotFoundError(absl::StrCat(
+          "Glyph ", gid, " exceeds glyph count ", glyph_data_sizes_.size()));
+    }
+    uncompressed_outline_size += glyph_data_sizes_[gid];
   }
-
-  uint32_t uncompressed_outline_size =
-      TRY(FontHelper::TotalGlyphData(face_.get(), gids));
-  uint32_t size =
-      base_woff2_overhead_ +
-      (uint32_t)((double)uncompressed_outline_size * compression_ratio_);
-  cache_[gids] = size;
-  return size;
+  return base_woff2_overhead_ +
+         static_cast<uint32_t>(static_cast<double>(uncompressed_outline_size) *
+                               compression_ratio_);
 }
 
 StatusOr<std::pair<uint32_t, double>>

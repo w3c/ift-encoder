@@ -4,10 +4,12 @@
 #include <cstdint>
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/log/log.h"
 #include "absl/status/statusor.h"
+#include "hb.h"
 #include "ift/common/font_data.h"
 #include "ift/common/int_set.h"
 #include "ift/common/try.h"
@@ -54,16 +56,11 @@ class EstimatedWoff2PatchSizeCache : public PatchSizeCache {
       hb_face_t* face, SubsetDefinition base_subset) {
     auto [base_woff2_overhead, compression_ratio] =
         TRY(EstimateParameters(face, std::move(base_subset)));
-    return std::unique_ptr<PatchSizeCache>(new EstimatedWoff2PatchSizeCache(
-        face, base_woff2_overhead, compression_ratio));
+    return New(face, base_woff2_overhead, compression_ratio);
   }
 
-  static std::unique_ptr<PatchSizeCache> New(hb_face_t* face,
-                                             uint32_t base_woff2_overhead,
-                                             double compression_ratio) {
-    return std::unique_ptr<PatchSizeCache>(new EstimatedWoff2PatchSizeCache(
-        face, base_woff2_overhead, compression_ratio));
-  }
+  static absl::StatusOr<std::unique_ptr<PatchSizeCache>> New(
+      hb_face_t* face, uint32_t base_woff2_overhead, double compression_ratio);
 
   absl::StatusOr<uint32_t> GetPatchSize(
       const ift::common::GlyphSet& gids) override;
@@ -77,18 +74,16 @@ class EstimatedWoff2PatchSizeCache : public PatchSizeCache {
       hb_face_t* original_face, SubsetDefinition base_subset);
 
  private:
-  EstimatedWoff2PatchSizeCache(hb_face_t* original_face,
+  EstimatedWoff2PatchSizeCache(std::vector<uint32_t> glyph_data_sizes,
                                uint32_t base_woff2_overhead,
                                double compression_ratio)
-      : face_(ift::common::make_hb_face(hb_face_reference(original_face))),
+      : glyph_data_sizes_(std::move(glyph_data_sizes)),
         base_woff2_overhead_(base_woff2_overhead),
-        compression_ratio_(compression_ratio),
-        cache_() {}
+        compression_ratio_(compression_ratio) {}
 
-  ift::common::hb_face_unique_ptr face_;
+  std::vector<uint32_t> glyph_data_sizes_;
   uint32_t base_woff2_overhead_;
   double compression_ratio_;
-  absl::flat_hash_map<ift::common::GlyphSet, uint32_t> cache_;
 };
 
 }  // namespace ift::encoder
