@@ -90,86 +90,6 @@ Status CheckForDisjointCodepoints(
   return absl::OkStatus();
 }
 
-static void PrintCondition(const GlyphGroupings& groupings,
-                           const ActivationCondition& condition, bool added) {
-  const auto& glyphs = groupings.ConditionsAndGlyphs().at(condition);
-  VLOG(0) << (added ? "++ " : "-- ") << condition.ToString() << " => "
-          << glyphs.ToString();
-}
-
-static void PrintDiff(const GlyphGroupings& a, const GlyphGroupings& b) {
-  auto it_a = a.OrderedConditions().begin();
-  auto it_b = b.OrderedConditions().begin();
-
-  while (it_a != a.OrderedConditions().end() ||
-         it_b != b.OrderedConditions().end()) {
-    if (it_a == a.OrderedConditions().end()) {
-      PrintCondition(b, *it_b, true);
-      it_b++;
-    } else if (it_b == b.OrderedConditions().end()) {
-      PrintCondition(a, *it_a, false);
-      it_a++;
-    } else if (*it_a == *it_b) {
-      if (a.ConditionsAndGlyphs().at(*it_a) !=
-          b.ConditionsAndGlyphs().at(*it_b)) {
-        PrintCondition(a, *it_a, false);
-        PrintCondition(b, *it_b, true);
-      }
-      it_a++;
-      it_b++;
-    } else if (*it_a < *it_b) {
-      PrintCondition(a, *it_a, false);
-      it_a++;
-    } else {
-      PrintCondition(b, *it_b, true);
-      it_b++;
-    }
-  }
-}
-
-/*
- * Checks that the incrementally generated glyph conditions and groupings in
- * context match what would have been produced by a non incremental process.
- *
- * Returns OkStatus() if they match.
- */
-Status ValidateIncrementalGroupings(hb_face_t* face,
-                                    const SegmentationContext& context) {
-  std::shared_ptr<SegmentationContext> non_incremental_context =
-      TRY(context.WithSameSettings());
-
-  // Compute the glyph groupings/conditions from scratch to compare against the
-  // incrementall produced ones.
-
-  // Transfer over information on combined patches
-  for (const GlyphSet& group :
-       TRY(context.glyph_groupings.CombinedPatches().NonIdentityGroups())) {
-    TRYV(non_incremental_context->glyph_groupings.CombinePatches(group, {}));
-  }
-  TRYV(non_incremental_context->ReprocessAll());
-
-  if (non_incremental_context->glyph_groupings.ConditionsAndGlyphs() !=
-      context.glyph_groupings.ConditionsAndGlyphs()) {
-    VLOG(0) << "-- incremental grouping";
-    VLOG(0) << "++ non-incremental grouping";
-    PrintDiff(context.glyph_groupings,
-              non_incremental_context->glyph_groupings);
-    return absl::FailedPreconditionError(
-        "conditions_and_glyphs aren't correct.");
-  }
-
-  if (non_incremental_context->glyph_condition_set !=
-      context.glyph_condition_set) {
-    return absl::FailedPreconditionError("glyph_condition_set isn't correct.");
-  }
-
-  if (non_incremental_context->glyph_groupings != context.glyph_groupings) {
-    return absl::FailedPreconditionError("glyph groups aren't correct.");
-  }
-
-  return absl::OkStatus();
-}
-
 static size_t ClassifySegments(
     const std::vector<SubsetDefinition>& subset_definitions,
     const btree_map<SegmentSet, MergeStrategy>& merge_groups,
@@ -841,10 +761,14 @@ StatusOr<GlyphSegmentation> ClosureGlyphSegmenter::CodepointToGlyphSegments(
     }
   }
 
+  context->InitFontMergingDone();
+
   if (merge_groups.empty()) {
     // No merging will be needed so we're done.
+    mergers.clear();
+    context->MergingDone();
     if (target_mode_ == ift::config::UNICODE_RANGE) {
-      TRYV(ValidateIncrementalGroupings(face, *context));
+      TRYV(context->ValidateIncrementalGroupings());
     }
     return ToFinalSegmentation(*context);
   }
@@ -885,8 +809,6 @@ StatusOr<GlyphSegmentation> ClosureGlyphSegmenter::CodepointToGlyphSegments(
       }
 
       VLOG(0) << "Last merge group finished. Producing final segmentation.";
-      // Nothing was merged so we're done.
-      TRYV(ValidateIncrementalGroupings(face, *context));
       VLOG(0) << "Brotli calls during init font processing:";
       context->patch_size_cache_for_init_font->LogBrotliCallCount();
       VLOG(0) << "Brotli calls during merging:";
@@ -896,6 +818,11 @@ StatusOr<GlyphSegmentation> ClosureGlyphSegmenter::CodepointToGlyphSegments(
         merger.LogMergedSizeHistogram();
       }
 
+      mergers.clear();
+      context->MergingDone();
+
+      // Nothing was merged so we're done.
+      TRYV(context->ValidateIncrementalGroupings());
       return ToFinalSegmentation(*context);
     }
 

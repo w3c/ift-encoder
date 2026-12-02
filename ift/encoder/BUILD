@@ -534,6 +534,7 @@ cc_test(
         "//ift/common:test_font_loader",
         "//ift/dep_graph",
         "//ift/freq:common",
+        "@abseil-cpp//absl/status",
         "@bazel_tools//tools/cpp/runfiles",
         "@googletest//:gtest",
         "@googletest//:gtest_main",

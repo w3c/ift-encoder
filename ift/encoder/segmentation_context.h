@@ -9,6 +9,7 @@
 #include "absl/container/btree_map.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "hb.h"
 #include "ift/common/font_data.h"
 #include "ift/common/int_set.h"
@@ -79,32 +80,10 @@ class SegmentationContext {
         std::move(closure_cache), std::move(segmentation_info),
         std::move(resolver), target_mode, exclude_empty_glyphs));
 
+    TRYV(context->InitPatchSizeCaches());
     TRYV(context->InitDependencyClosure());
     return context;
   }
-
-  absl::StatusOr<std::shared_ptr<SegmentationContext>> WithSameSettings()
-      const {
-    std::unique_ptr<GlyphClosureCache> closure_cache =
-        TRY(GlyphClosureCache::Create(original_face.get(), *resolver_));
-
-    std::unique_ptr<RequestedSegmentationInformation> segmentation_info =
-        TRY(RequestedSegmentationInformation::Create(
-            SegmentationInfo().Segments().CopySegments(),
-            SegmentationInfo().InitFontSegment(), *closure_cache));
-
-    std::shared_ptr<SegmentationContext> context(new SegmentationContext(
-        original_face.get(), condition_analysis_mode_, brotli_quality_,
-        init_font_brotli_quality_, std::move(closure_cache),
-        std::move(segmentation_info), resolver_, target_mode_,
-        exclude_empty_glyphs_, estimated_compression_ratio_,
-        estimated_woff2_base_overhead_));
-    context->initial_glyph_probabilities_ = initial_glyph_probabilities_;
-
-    TRYV(context->InitDependencyClosure());
-    return context;
-  }
-
   /*
    * Generates a segmentation context for the provided segmentation input.
    *
@@ -129,12 +108,8 @@ class SegmentationContext {
       std::unique_ptr<GlyphClosureCache> closure_cache,
       std::unique_ptr<RequestedSegmentationInformation> segmentation_info,
       std::shared_ptr<ift::common::DataFileResolver> resolver,
-      ift::config::TargetMode target_mode, bool exclude_empty_glyphs,
-      std::optional<double> estimated_compression_ratio = std::nullopt,
-      std::optional<uint32_t> estimated_woff2_base_overhead = std::nullopt)
-      : estimated_compression_ratio_(estimated_compression_ratio),
-        estimated_woff2_base_overhead_(estimated_woff2_base_overhead),
-        glyph_closure_cache(std::move(closure_cache)),
+      ift::config::TargetMode target_mode, bool exclude_empty_glyphs)
+      : glyph_closure_cache(std::move(closure_cache)),
         original_face(ift::common::make_hb_face(hb_face_reference(face))),
         segmentation_info_(std::move(segmentation_info)),
         dependency_closure_(nullptr),
@@ -147,10 +122,14 @@ class SegmentationContext {
         condition_analysis_mode_(condition_analysis_mode),
         target_mode_(target_mode),
         exclude_empty_glyphs_(exclude_empty_glyphs),
-        resolver_(std::move(resolver)) {
-    patch_size_cache = NewPatchSizeCache(face, brotli_quality);
+        resolver_(std::move(resolver)) {}
+
+  absl::Status InitPatchSizeCaches() {
+    patch_size_cache =
+        TRY(NewPatchSizeCache(original_face.get(), brotli_quality_));
     patch_size_cache_for_init_font =
-        NewPatchSizeCache(face, init_font_brotli_quality);
+        TRY(NewPatchSizeCache(original_face.get(), init_font_brotli_quality_));
+    return absl::OkStatus();
   }
 
   absl::Status InitDependencyClosure() {
@@ -251,6 +230,10 @@ class SegmentationContext {
   absl::Status InvalidateGlyphInformationForMerge(
       const ift::common::GlyphSet& glyphs,
       const ift::common::SegmentSet& segments, segment_index_t base_segment) {
+    if (!dependency_closure_) {
+      return absl::FailedPreconditionError(
+          "DependencyClosure has been released.");
+    }
     // TODO(garretrieger): now that invalidation here is only for glyph
     // condition set we should consider changing this so that invalidation is
     // internal to glyph condition set reprocessing (like with GroupGlyphs).
@@ -261,6 +244,28 @@ class SegmentationContext {
 
     return dependency_closure_->SegmentsMerged(base_segment, segments);
   }
+
+  // Signals no more changes will be made to init font.
+  //
+  // Allows cached data related to handling init font updates to be released.
+  void InitFontMergingDone() {
+    if (dependency_closure_ && SegmentationInfo().SegmentsAreDisjoint()) {
+      dependency_closure_->ReleaseInitFontCaches();
+    }
+  }
+
+  // Signals no more merges will be performed.
+  //
+  // Allows cached data related to handling merges to be released.
+  void MergingDone() {
+    patch_size_cache.reset();
+    patch_size_cache_for_init_font.reset();
+    dependency_closure_.reset();
+  }
+
+  // Checks that the incrementally generated glyph conditions and groupings in
+  // this context match what would be produced non-incrementally from scratch.
+  absl::Status ValidateIncrementalGroupings();
 
   /*
    * Invalidates all grouping information and fully reprocesses all segments.
@@ -307,12 +312,21 @@ class SegmentationContext {
                : segmentation_info_->NonInitFontNonEmptyGlyphs();
   }
 
+  static const ift::common::GlyphSet& InitFontMoveTargetGlyphsFor(
+      const RequestedSegmentationInformation& info,
+      ift::config::TargetMode target_mode, bool exclude_empty_glyphs) {
+    if (!exclude_empty_glyphs || target_mode == config::UNICODE_RANGE) {
+      return info.NonInitFontGlyphs();
+    }
+    return info.NonInitFontNonEmptyGlyphs();
+  }
+
   const ift::common::GlyphSet& InitFontMoveTargetGlyphs() const {
     // During the initial font move phase (!exclude_empty_glyphs_), empty
     // outline glyphs are included so high-probability empty-glyph codepoints
     // (such as space) can be evaluated and moved into the initial font.
-    return exclude_empty_glyphs_ ? TargetGlyphs()
-                                 : segmentation_info_->NonInitFontGlyphs();
+    return InitFontMoveTargetGlyphsFor(*segmentation_info_, target_mode_,
+                                       exclude_empty_glyphs_);
   }
 
   // Update the glyph groups for 'glyphs'.
@@ -348,9 +362,8 @@ class SegmentationContext {
   // too small to be worthwhile.
   absl::StatusOr<segment_index_t> ComputeSegmentCutoff() const;
 
-  // TODO XXXX make this return StatusOr<...>
-  std::unique_ptr<PatchSizeCache> NewPatchSizeCache(hb_face_t* face,
-                                                    uint32_t brotli_quality) {
+  absl::StatusOr<std::unique_ptr<PatchSizeCache>> NewPatchSizeCache(
+      hb_face_t* face, uint32_t brotli_quality) {
     if (target_mode_ == config::UNICODE_RANGE) {
       SubsetDefinition base_subset = segmentation_info_->InitFontSegment();
       base_subset.gids.union_set(segmentation_info_->InitFontGlyphs());
@@ -371,8 +384,8 @@ class SegmentationContext {
               *estimated_compression_ratio_);
         }
       }
-      return std::make_unique<Woff2PatchSizeCache>(
-          face, std::move(base_subset), brotli_quality);
+      return std::unique_ptr<PatchSizeCache>(new Woff2PatchSizeCache(
+          face, std::move(base_subset), brotli_quality));
     }
 
     if (brotli_quality == 0) {

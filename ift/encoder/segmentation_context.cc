@@ -8,6 +8,8 @@
 #include <vector>
 
 #include "absl/container/btree_map.h"
+#include "absl/container/flat_hash_map.h"
+#include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
@@ -35,6 +37,125 @@ using ift::common::IntSet;
 using ift::common::SegmentSet;
 
 namespace ift::encoder {
+
+namespace {
+
+void PrintCondition(const GlyphGroupings& groupings,
+                    const ActivationCondition& condition, bool added) {
+  const auto& glyphs = groupings.ConditionsAndGlyphs().at(condition);
+  VLOG(0) << (added ? "++ " : "-- ") << condition.ToString() << " => "
+          << glyphs.ToString();
+}
+
+void PrintDiff(const GlyphGroupings& a, const GlyphGroupings& b) {
+  auto it_a = a.OrderedConditions().begin();
+  auto it_b = b.OrderedConditions().begin();
+
+  while (it_a != a.OrderedConditions().end() ||
+         it_b != b.OrderedConditions().end()) {
+    if (it_a == a.OrderedConditions().end()) {
+      PrintCondition(b, *it_b, true);
+      it_b++;
+    } else if (it_b == b.OrderedConditions().end()) {
+      PrintCondition(a, *it_a, false);
+      it_a++;
+    } else if (*it_a == *it_b) {
+      if (a.ConditionsAndGlyphs().at(*it_a) !=
+          b.ConditionsAndGlyphs().at(*it_b)) {
+        PrintCondition(a, *it_a, false);
+        PrintCondition(b, *it_b, true);
+      }
+      it_a++;
+      it_b++;
+    } else if (*it_a < *it_b) {
+      PrintCondition(a, *it_a, false);
+      it_a++;
+    } else {
+      PrintCondition(b, *it_b, true);
+      it_b++;
+    }
+  }
+}
+
+void PopulateGlyphConditionSet(
+    const absl::flat_hash_map<glyph_id_t, ActivationCondition>& conditions,
+    const GlyphSet& gids, ConditionAnalysisMode condition_analysis_mode,
+    GlyphConditionSet& out) {
+  for (glyph_id_t g : gids) {
+    ActivationCondition condition = conditions.at(g);
+    if (condition.IsUnitary()) {
+      condition = ActivationCondition::exclusive_segment(
+          *condition.TriggeringSegments().begin(), 0);
+    } else if (condition_analysis_mode == DEP_GRAPH_ONLY_WITH_SIMPLIFICATION &&
+               !condition.IsPurelyConjunctive() &&
+               !condition.IsPurelyDisjunctive()) {
+      // In DEP_GRAPH_ONLY_WITH_SIMPLIFICATION mode mixed conditions are
+      // simplified into a disjunctive superset.
+      // TODO(garretrieger): it may be better to do this conversion during dep
+      // graph construction, since it could in some cases reduce the cost of dep
+      // graph construction significantly.
+      condition = condition.NonCompositeSuperset();
+    }
+    out.SetCondition(g, condition);
+  }
+}
+
+}  // namespace
+
+Status SegmentationContext::ValidateIncrementalGroupings() {
+  if (!glyph_closure_cache) {
+    return absl::FailedPreconditionError("GlyphClosureCache is null.");
+  }
+
+  std::unique_ptr<RequestedSegmentationInformation> segmentation_info =
+      TRY(RequestedSegmentationInformation::Create(
+          SegmentationInfo().Segments().CopySegments(),
+          SegmentationInfo().InitFontSegment(), *glyph_closure_cache));
+
+  std::unique_ptr<DependencyClosure> dep_closure =
+      TRY(DependencyClosure::CreateImmutable(segmentation_info.get(),
+                                             original_face.get(), *resolver_));
+
+  const GlyphSet& target_gids = InitFontMoveTargetGlyphsFor(
+      *segmentation_info, target_mode_, exclude_empty_glyphs_);
+  uint32_t glyph_count = hb_face_get_glyph_count(original_face.get());
+
+  GlyphConditionSet non_incremental_condition_set(glyph_count);
+  PopulateGlyphConditionSet(dep_closure->AllGlyphConditions(), target_gids,
+                            condition_analysis_mode_,
+                            non_incremental_condition_set);
+  // Release dep_closure before constructing GlyphGroupings to limit peak RAM.
+  dep_closure.reset();
+
+  GlyphGroupings non_incremental_groupings(
+      glyph_count,
+      condition_analysis_mode_ == config::DEP_GRAPH_ONLY_WITH_SIMPLIFICATION);
+  for (const GlyphSet& group :
+       TRY(glyph_groupings.CombinedPatches().NonIdentityGroups())) {
+    TRYV(non_incremental_groupings.CombinePatches(group, {}));
+  }
+  TRYV(non_incremental_groupings.GroupGlyphs(
+      *segmentation_info, non_incremental_condition_set, target_gids, {}));
+
+  if (non_incremental_groupings.ConditionsAndGlyphs() !=
+      glyph_groupings.ConditionsAndGlyphs()) {
+    VLOG(0) << "-- incremental grouping";
+    VLOG(0) << "++ non-incremental grouping";
+    PrintDiff(glyph_groupings, non_incremental_groupings);
+    return absl::FailedPreconditionError(
+        "conditions_and_glyphs aren't correct.");
+  }
+
+  if (non_incremental_condition_set != glyph_condition_set) {
+    return absl::FailedPreconditionError("glyph_condition_set isn't correct.");
+  }
+
+  if (non_incremental_groupings != glyph_groupings) {
+    return absl::FailedPreconditionError("glyph groups aren't correct.");
+  }
+
+  return absl::OkStatus();
+}
 
 Status SegmentationContext::CacheInitialGlyphProbabilities(
     absl::Span<const std::shared_ptr<const freq::ProbabilityCalculator>>
@@ -240,6 +361,10 @@ void SegmentationContext::LogSegmentCodepointCountHistogram(
 }
 
 Status SegmentationContext::ReprocessChanged(InvalidationSet modified) {
+  if (!dependency_closure_) {
+    return absl::FailedPreconditionError(
+        "DependencyClosure has been released.");
+  }
   GlyphSet affected =
       dependency_closure_->SegmentsToAffectedGlyphs({modified.base_segment});
   affected.intersect(TargetGlyphs());
@@ -250,6 +375,10 @@ Status SegmentationContext::ReprocessChanged(InvalidationSet modified) {
 }
 
 Status SegmentationContext::ReprocessAll() {
+  if (!dependency_closure_) {
+    return absl::FailedPreconditionError(
+        "DependencyClosure has been released.");
+  }
   // Pull conditions directly out of the dep graph instead of running closure
   // processing.
   TransferDependencyGraphGlyphConditions(InitFontMoveTargetGlyphs());
@@ -277,6 +406,10 @@ Status SegmentationContext::ExcludeEmptyGlyphs() {
  * Invalidates all grouping information and fully reprocesses all segments.
  */
 Status SegmentationContext::ReassignInitSubset(SubsetDefinition new_def) {
+  if (!dependency_closure_) {
+    return absl::FailedPreconditionError(
+        "DependencyClosure has been released.");
+  }
   GlyphConditionSet previous_glyph_condition_set = glyph_condition_set;
   GlyphSet total_removed_gids;
   SegmentSet total_segments_with_changed_defs;
@@ -332,9 +465,7 @@ Status SegmentationContext::ReassignInitSubset(SubsetDefinition new_def) {
   if (target_mode_ == config::UNICODE_RANGE) {
     estimated_compression_ratio_ = std::nullopt;
     estimated_woff2_base_overhead_ = std::nullopt;
-    patch_size_cache = NewPatchSizeCache(original_face.get(), brotli_quality_);
-    patch_size_cache_for_init_font = NewPatchSizeCache(
-        original_face.get(), init_font_brotli_quality_);
+    TRYV(InitPatchSizeCaches());
   }
 
   // All segments depend on the init subset def, so we must reprocess
@@ -367,6 +498,10 @@ Status SegmentationContext::ReassignInitSubset(SubsetDefinition new_def) {
 }
 
 Status SegmentationContext::ResetSegments(std::vector<Segment> segments) {
+  if (!dependency_closure_) {
+    return absl::FailedPreconditionError(
+        "DependencyClosure has been released.");
+  }
   segmentation_info_->ResetSegments(std::move(segments));
   TRYV(dependency_closure_->SegmentsReset());
   uint32_t glyph_count = hb_face_get_glyph_count(original_face.get());
@@ -421,25 +556,8 @@ SegmentationContext::InitializeSegmentationContext(
 
 void SegmentationContext::TransferDependencyGraphGlyphConditions(
     const GlyphSet& gids) {
-  const auto& conditions = dependency_closure_->AllGlyphConditions();
-  for (glyph_id_t g : gids) {
-    ActivationCondition condition = conditions.at(g);
-    if (condition.IsUnitary()) {
-      condition = ActivationCondition::exclusive_segment(
-          *condition.TriggeringSegments().begin(), 0);
-    } else if (condition_analysis_mode_ ==
-                   config::DEP_GRAPH_ONLY_WITH_SIMPLIFICATION &&
-               !condition.IsPurelyConjunctive() &&
-               !condition.IsPurelyDisjunctive()) {
-      // In DEP_GRAPH_ONLY_WITH_SIMPLIFICATION mode mixed conditions are
-      // simplified into a disjunctive superset.
-      // TODO(garretrieger): it may be better to do this conversion during dep
-      // graph construction, since it could it some cases reduce the cost of dep
-      // graph construction signficantly.
-      condition = condition.NonCompositeSuperset();
-    }
-    glyph_condition_set.SetCondition(g, condition);
-  }
+  PopulateGlyphConditionSet(dependency_closure_->AllGlyphConditions(), gids,
+                            condition_analysis_mode_, glyph_condition_set);
   inert_segments_ = dependency_closure_->InertSegments();
 }
 
