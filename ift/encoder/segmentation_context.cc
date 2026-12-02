@@ -54,24 +54,24 @@ void PrintDiff(const GlyphGroupings& a, const GlyphGroupings& b) {
   while (it_a != a.OrderedConditions().end() ||
          it_b != b.OrderedConditions().end()) {
     if (it_a == a.OrderedConditions().end()) {
-      PrintCondition(b, *it_b, true);
+      PrintCondition(b, **it_b, true);
       it_b++;
     } else if (it_b == b.OrderedConditions().end()) {
-      PrintCondition(a, *it_a, false);
+      PrintCondition(a, **it_a, false);
       it_a++;
-    } else if (*it_a == *it_b) {
-      if (a.ConditionsAndGlyphs().at(*it_a) !=
-          b.ConditionsAndGlyphs().at(*it_b)) {
-        PrintCondition(a, *it_a, false);
-        PrintCondition(b, *it_b, true);
+    } else if (**it_a == **it_b) {
+      if (a.ConditionsAndGlyphs().at(**it_a) !=
+          b.ConditionsAndGlyphs().at(**it_b)) {
+        PrintCondition(a, **it_a, false);
+        PrintCondition(b, **it_b, true);
       }
       it_a++;
       it_b++;
-    } else if (*it_a < *it_b) {
-      PrintCondition(a, *it_a, false);
+    } else if (**it_a < **it_b) {
+      PrintCondition(a, **it_a, false);
       it_a++;
     } else {
-      PrintCondition(b, *it_b, true);
+      PrintCondition(b, **it_b, true);
       it_b++;
     }
   }
@@ -238,11 +238,12 @@ Status SegmentationContext::ValidateSegmentation(
     // In unicode range mode not all conditions get record into segmentation, so
     // check disjointness across the non-exclusive patches which were skipped.
     GlyphSet unreachable_glyphs;
-    for (const auto& cond : glyph_groupings.OrderedConditions()) {
-      if (cond.IsExclusive()) {
+    for (const ActivationCondition* cond :
+         glyph_groupings.OrderedConditions()) {
+      if (cond->IsExclusive()) {
         continue;
       }
-      const GlyphSet& gids = glyph_groupings.ConditionsAndGlyphs().at(cond);
+      const GlyphSet& gids = glyph_groupings.ConditionsAndGlyphs().at(*cond);
       TRYV(check_disjoint(gids));
       unreachable_glyphs.union_set(gids);
     }

@@ -124,6 +124,7 @@ cc_library(
         "@abseil-cpp//absl/container:btree",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/container:flat_hash_set",
+        "@abseil-cpp//absl/container:node_hash_map",
         "@abseil-cpp//absl/container:node_hash_set",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/log",
@@ -447,6 +448,23 @@ cc_test(
 )
 
 cc_test(
+    name = "condition_to_glyphs_index_test",
+    size = "small",
+    srcs = ["condition_to_glyphs_index_test.cc"],
+    deps = [
+        ":activation_condition",
+        ":common",
+        ":segmentation_context",
+        "//ift/common",
+        "@abseil-cpp//absl/container:btree",
+        "@abseil-cpp//absl/container:flat_hash_set",
+        "@abseil-cpp//absl/container:node_hash_map",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "glyph_groupings_test",
     srcs = ["glyph_groupings_test.cc"],
     data = [
@@ -462,6 +480,7 @@ cc_test(
         "//ift/common:test_font_loader",
         "//ift/freq:common",
         "@abseil-cpp//absl/container:flat_hash_map",
+        "@abseil-cpp//absl/container:node_hash_map",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],

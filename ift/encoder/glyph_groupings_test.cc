@@ -3,6 +3,7 @@
 #include <memory>
 
 #include "absl/container/flat_hash_map.h"
+#include "absl/container/node_hash_map.h"
 #include "gtest/gtest.h"
 #include "ift/common/bazel_data_file_resolver.h"
 #include "ift/common/font_data.h"
@@ -24,6 +25,7 @@ namespace ift::encoder {
 
 using absl::btree_map;
 using absl::flat_hash_map;
+using absl::node_hash_map;
 using freq::ProbabilityBound;
 using ift::common::BazelDataFileResolver;
 using ift::common::CodepointSet;
@@ -35,7 +37,7 @@ using ift::common::hb_face_unique_ptr;
 using ift::common::make_hb_face;
 using ift::common::SegmentSet;
 
-void PrintTo(const flat_hash_map<ActivationCondition, GlyphSet>& conditions,
+void PrintTo(const node_hash_map<ActivationCondition, GlyphSet>& conditions,
              std::ostream* os) {
   *os << "conditions:\n";
   for (const auto& [c, gids] : conditions) {
@@ -156,7 +158,7 @@ TEST_F(GlyphGroupingsTest, SimpleGrouping) {
   // s2 AND s3 -> {e, f}
   // s2 OR s3 -> {j}
   // s3 OR s4 -> {g, h}
-  flat_hash_map<ActivationCondition, GlyphSet> expected = {
+  node_hash_map<ActivationCondition, GlyphSet> expected = {
       {ActivationCondition::exclusive_segment(0, 0), ToGlyphs({'a', 'b'})},
       {ActivationCondition::exclusive_segment(1, 0), ToGlyphs({'c', 'd'})},
       {ActivationCondition::exclusive_segment(3, 0), ToGlyphs({'k'})},
@@ -213,7 +215,7 @@ TEST_F(GlyphGroupingsTest, SegmentChange) {
   // s2 AND s3 -> {e, f}
   // s2 OR s3 -> {j}
   // s3 OR s4 -> {g, h}
-  flat_hash_map<ActivationCondition, GlyphSet> expected = {
+  node_hash_map<ActivationCondition, GlyphSet> expected = {
       {ActivationCondition::exclusive_segment(0, 0),
        ToGlyphs({'a', 'b', 'c', 'd'})},
       {ActivationCondition::exclusive_segment(3, 0), ToGlyphs({'k', 'k'})},
@@ -239,7 +241,7 @@ TEST_F(GlyphGroupingsTest, CombinePatches) {
   // s2 AND s3 -> {e, f}
   // s2 OR s3 -> {j}
   // s0 OR s3 OR s4 -> {a, b, g, h}
-  flat_hash_map<ActivationCondition, GlyphSet> expected = {
+  node_hash_map<ActivationCondition, GlyphSet> expected = {
       {ActivationCondition::exclusive_segment(1, 0), ToGlyphs({'c', 'd'})},
       {ActivationCondition::exclusive_segment(3, 0), ToGlyphs({'k', 'k'})},
       {ActivationCondition::and_segments({2, 3}, 0), ToGlyphs({'e', 'f'})},
@@ -269,7 +271,7 @@ TEST_F(GlyphGroupingsTest, CombinePatches_WithSimpfliciation) {
   // When combined with simplification it forms the disjunctive superset:
   //
   // if ((s0 OR s2) AND (s0 OR s3)) =simplifies=> if (s0 OR s2)
-  flat_hash_map<ActivationCondition, GlyphSet> expected = {
+  node_hash_map<ActivationCondition, GlyphSet> expected = {
       {ActivationCondition::exclusive_segment(1, 0), ToGlyphs({'c', 'd'})},
       {ActivationCondition::exclusive_segment(3, 0), ToGlyphs({'k'})},
       {ActivationCondition::or_segments({3, 4}, 0), ToGlyphs({'g', 'h'})},
@@ -297,7 +299,7 @@ TEST_F(GlyphGroupingsTest, CombinePatches_SimplificationCollision) {
       *requested_segmentation_info_, *glyph_conditions_, glyphs_to_group_, {});
   ASSERT_TRUE(sc.ok()) << sc;
 
-  flat_hash_map<ActivationCondition, GlyphSet> expected = {
+  node_hash_map<ActivationCondition, GlyphSet> expected = {
       {ActivationCondition::exclusive_segment(1, 0), ToGlyphs({'c', 'd'})},
       {ActivationCondition::exclusive_segment(3, 0), ToGlyphs({'k'})},
       {ActivationCondition::or_segments({3, 4}, 0), ToGlyphs({'g', 'h'})},
@@ -351,7 +353,7 @@ TEST_F(GlyphGroupingsTest, CombinePatches_Invalidates) {
   // s2 AND s3 -> {e, f}
   // s2 OR s3 -> {j}
   // s0 OR s3 OR s4 -> {a, b, g, h}
-  flat_hash_map<ActivationCondition, GlyphSet> expected = {
+  node_hash_map<ActivationCondition, GlyphSet> expected = {
       {ActivationCondition::exclusive_segment(1, 0), ToGlyphs({'c', 'd'})},
       {ActivationCondition::exclusive_segment(3, 0), ToGlyphs({'k', 'k'})},
       {ActivationCondition::and_segments({2, 3}, 0), ToGlyphs({'e', 'f'})},
@@ -386,7 +388,7 @@ TEST_F(GlyphGroupingsTest, CombinePatches_PartialUpdate) {
   // s2 AND s3 -> {e, f}
   // s2 OR s3 -> {j}
   // s0 OR s3 OR s4 -> {a, b, g, h}
-  flat_hash_map<ActivationCondition, GlyphSet> expected = {
+  node_hash_map<ActivationCondition, GlyphSet> expected = {
       {ActivationCondition::exclusive_segment(1, 0), ToGlyphs({'c', 'd'})},
       {ActivationCondition::exclusive_segment(3, 0), ToGlyphs({'k', 'k'})},
       {ActivationCondition::and_segments({2, 3}, 0), ToGlyphs({'e', 'f'})},
@@ -422,7 +424,7 @@ TEST_F(GlyphGroupingsTest, CombinePatches_Noop) {
   // s2 AND s3 -> {e, f}
   // s2 OR s3 -> {j}
   // s3 OR s4 -> {g, h}
-  flat_hash_map<ActivationCondition, GlyphSet> expected = {
+  node_hash_map<ActivationCondition, GlyphSet> expected = {
       {ActivationCondition::exclusive_segment(0, 0), ToGlyphs({'a', 'b'})},
       {ActivationCondition::exclusive_segment(1, 0), ToGlyphs({'c', 'd'})},
       {ActivationCondition::exclusive_segment(3, 0), ToGlyphs({'k', 'k'})},
@@ -451,7 +453,7 @@ TEST_F(GlyphGroupingsTest, CombinePatches_AffectsConjunction) {
   ActivationCondition merged_cond = ActivationCondition::composite_condition(
       {SegmentSet({1, 2}), SegmentSet({1, 3})}, 0);
 
-  flat_hash_map<ActivationCondition, GlyphSet> expected = {
+  node_hash_map<ActivationCondition, GlyphSet> expected = {
       {ActivationCondition::exclusive_segment(0, 0), ToGlyphs({'a', 'b'})},
       {ActivationCondition::exclusive_segment(3, 0), ToGlyphs({'k', 'k'})},
       {ActivationCondition::or_segments({2, 3}, 0), ToGlyphs({'j'})},
@@ -511,7 +513,7 @@ TEST_F(GlyphGroupingsTest, CombinePatches_SegmentChanges) {
   // s2 AND s3 -> {e, f}
   // s2 OR s3 -> {j}
   // s0 OR s3 OR s4 -> {a, b, c, , d, g, h}
-  flat_hash_map<ActivationCondition, GlyphSet> expected = {
+  node_hash_map<ActivationCondition, GlyphSet> expected = {
       {ActivationCondition::exclusive_segment(3, 0), ToGlyphs({'k', 'k'})},
       {ActivationCondition::and_segments({2, 3}, 0), ToGlyphs({'e', 'f'})},
       {ActivationCondition::or_segments({2, 3}, 0), ToGlyphs({'j'})},
@@ -587,7 +589,7 @@ TEST_F(GlyphGroupingsTest, IncrementalExclusiveConflict) {
   ActivationCondition expected = ActivationCondition::exclusive_segment(0, 0);
 
   ASSERT_EQ(glyph_groupings_.ConditionsAndGlyphs(),
-            (flat_hash_map<ActivationCondition, GlyphSet>{
+            (node_hash_map<ActivationCondition, GlyphSet>{
                 {expected, {ToGlyph('a'), ToGlyph('b')}}}));
 }
 
@@ -629,8 +631,9 @@ TEST_F(GlyphGroupingsTest,
   ASSERT_TRUE(sc.ok()) << sc;
 
   // Check if 'z' is still in s0 OR s1.
-  auto condition = glyph_groupings_.GlyphToCondition(gid_z);
-  ASSERT_TRUE(condition.has_value());
+  const ActivationCondition* condition =
+      glyph_groupings_.GlyphToCondition(gid_z);
+  ASSERT_NE(condition, nullptr);
   EXPECT_EQ(*condition, ActivationCondition::or_segments({0, 1}, 0));
 
   auto it = glyph_groupings_.ConditionsAndGlyphs().find(*condition);

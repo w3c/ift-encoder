@@ -4,7 +4,9 @@
 #include <cstdint>
 
 #include "absl/container/btree_set.h"
+#include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/container/node_hash_map.h"
 #include "ift/common/int_set.h"
 #include "ift/common/try.h"
 #include "ift/encoder/activation_condition.h"
@@ -37,17 +39,18 @@ class GlyphGroupings {
 
   bool operator!=(const GlyphGroupings& other) { return !(*this == other); }
 
-  const absl::flat_hash_map<ActivationCondition, ift::common::GlyphSet>&
+  const absl::node_hash_map<ActivationCondition, ift::common::GlyphSet>&
   ConditionsAndGlyphs() const {
     return conditions_and_glyphs_.ConditionsAndGlyphs();
   }
 
-  const absl::flat_hash_map<ActivationCondition, ift::common::GlyphSet>&
+  const absl::node_hash_map<ActivationCondition, ift::common::GlyphSet>&
   ConditionsAndGlyphsPreCombination() const {
     return conditions_and_glyphs_pre_combination_.ConditionsAndGlyphs();
   }
 
-  const absl::btree_set<ActivationCondition>& OrderedConditions() const {
+  const absl::btree_set<const ActivationCondition*, ConditionPtrLess>&
+  OrderedConditions() const {
     return conditions_and_glyphs_.OrderedConditions();
   }
 
@@ -87,9 +90,9 @@ class GlyphGroupings {
   }
 
   // Returns a list of conditions which include segment.
-  const absl::flat_hash_set<ActivationCondition>& TriggeringSegmentToConditions(
-      segment_index_t segment) const {
-    static absl::flat_hash_set<ActivationCondition> empty;
+  const absl::flat_hash_set<const ActivationCondition*>&
+  TriggeringSegmentToConditions(segment_index_t segment) const {
+    static const absl::flat_hash_set<const ActivationCondition*> empty;
     auto it =
         conditions_and_glyphs_.TriggeringSegmentToConditions().find(segment);
     if (it != conditions_and_glyphs_.TriggeringSegmentToConditions().end()) {
@@ -99,12 +102,12 @@ class GlyphGroupings {
   }
 
   // Returns a list of pre-combination conditions which include segment.
-  const absl::flat_hash_set<ActivationCondition>&
+  const absl::flat_hash_set<const ActivationCondition*>&
   TriggeringSegmentToConditionsPreCombination(segment_index_t segment) const {
-    static absl::flat_hash_set<ActivationCondition> empty;
-    auto it = conditions_and_glyphs_pre_combination_
-                  .TriggeringSegmentToConditions()
-                  .find(segment);
+    static const absl::flat_hash_set<const ActivationCondition*> empty;
+    auto it =
+        conditions_and_glyphs_pre_combination_.TriggeringSegmentToConditions()
+            .find(segment);
     if (it !=
         conditions_and_glyphs_pre_combination_.TriggeringSegmentToConditions()
             .end()) {
@@ -148,21 +151,25 @@ class GlyphGroupings {
       const RequestedSegmentationInformation& segmentation_info,
       bool exclusive_only = false) const;
 
-  std::optional<ActivationCondition> GlyphToCondition(glyph_id_t gid) const {
+  // Returns a pointer to the interned condition for `gid`, or nullptr if
+  // absent. Valid until the next mutation of this GlyphGroupings.
+  const ActivationCondition* GlyphToCondition(glyph_id_t gid) const {
     auto it = conditions_and_glyphs_.GlyphToCondition().find(gid);
     if (it == conditions_and_glyphs_.GlyphToCondition().end()) {
-      return std::nullopt;
+      return nullptr;
     }
 
     return it->second;
   }
 
-  std::optional<ActivationCondition> GlyphToConditionPrecombination(
+  // Returns a pointer to the interned pre-combination condition for `gid`, or
+  // nullptr if absent. Valid until the next mutation of this GlyphGroupings.
+  const ActivationCondition* GlyphToConditionPrecombination(
       glyph_id_t gid) const {
     auto it =
         conditions_and_glyphs_pre_combination_.GlyphToCondition().find(gid);
     if (it == conditions_and_glyphs_pre_combination_.GlyphToCondition().end()) {
-      return std::nullopt;
+      return nullptr;
     }
 
     return it->second;
@@ -220,24 +227,28 @@ class GlyphGroupings {
   absl::Status AddConditionAndGlyphs(ActivationCondition condition,
                                      ift::common::GlyphSet glyphs,
                                      bool pre_combination = true) {
-    TRYV(conditions_and_glyphs_.Add(condition, glyphs));
-    if (pre_combination) {
-      TRYV(conditions_and_glyphs_pre_combination_.Add(condition, glyphs));
+    if (!pre_combination) {
+      return conditions_and_glyphs_.Add(std::move(condition),
+                                        std::move(glyphs));
     }
-    return absl::OkStatus();
+    TRYV(conditions_and_glyphs_.Add(condition, glyphs));
+    return conditions_and_glyphs_pre_combination_.Add(std::move(condition),
+                                                      std::move(glyphs));
   }
 
   absl::Status UnionConditionAndGlyphs(ActivationCondition condition,
                                        ift::common::GlyphSet glyphs,
                                        bool pre_combination = true) {
-    TRYV(conditions_and_glyphs_.Union(condition, glyphs));
-    if (pre_combination) {
-      TRYV(conditions_and_glyphs_pre_combination_.Union(condition, glyphs));
+    if (!pre_combination) {
+      return conditions_and_glyphs_.Union(std::move(condition),
+                                          std::move(glyphs));
     }
-    return absl::OkStatus();
+    TRYV(conditions_and_glyphs_.Union(condition, glyphs));
+    return conditions_and_glyphs_pre_combination_.Union(std::move(condition),
+                                                        std::move(glyphs));
   }
 
-  void RemoveConditionAndGlyphs(ActivationCondition condition,
+  void RemoveConditionAndGlyphs(const ActivationCondition& condition,
                                 bool pre_combination = true) {
     conditions_and_glyphs_.Remove(condition);
     if (pre_combination) {

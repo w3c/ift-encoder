@@ -249,6 +249,9 @@ class ActivationCondition {
   bool operator<(const ActivationCondition& other) const;
 
   bool operator==(const ActivationCondition& other) const {
+    if (this == &other) {
+      return true;
+    }
     if (cached_hash_.has_value() && other.cached_hash_.has_value() &&
         cached_hash_ != other.cached_hash_) {
       return false;
