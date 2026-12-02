@@ -178,7 +178,7 @@ StatusOr<std::optional<InvalidationSet>> Merger::TryNextPatchMerge() {
   for (auto it = Context().glyph_groupings.OrderedConditions().lower_bound(
            last_exclusive);
        it != Context().glyph_groupings.OrderedConditions().end(); ++it) {
-    const auto& condition = *it;
+    const auto& condition = **it;
     if (condition.IsExclusive()) {
       continue;
     }
@@ -268,14 +268,14 @@ btree_map<ActivationCondition, GlyphSet> Merger::InitFontConditionsToCheck(
     if (Context().SegmentationInfo().Segments().at(s).Definition().Empty()) {
       continue;
     }
-    for (const auto& c :
+    for (const ActivationCondition* c :
          Context().glyph_groupings.TriggeringSegmentToConditions(s)) {
-      if (conditions.contains(c)) {
+      if (conditions.contains(*c)) {
         continue;
       }
 
       if (batch_mode) {
-        SegmentSet triggering_segments = c.TriggeringSegments();
+        SegmentSet triggering_segments = c->TriggeringSegments();
         if (triggering_segments.size() != 1 ||
             !Context().InertSegments().contains(*triggering_segments.begin())) {
           // Non-inert conditions are skipped during the batch processing.
@@ -283,8 +283,8 @@ btree_map<ActivationCondition, GlyphSet> Merger::InitFontConditionsToCheck(
         }
       }
 
-      GlyphSet glyphs = Context().glyph_groupings.ConditionsAndGlyphs().at(c);
-      conditions.insert(std::make_pair(c, glyphs));
+      GlyphSet glyphs = Context().glyph_groupings.ConditionsAndGlyphs().at(*c);
+      conditions.insert(std::make_pair(*c, glyphs));
     }
   }
   return conditions;
@@ -738,7 +738,7 @@ Status Merger::CollectCompositeCandidateMerges(
   for (auto it = context_->glyph_groupings.OrderedConditions().lower_bound(
            last_exclusive);
        it != context_->glyph_groupings.OrderedConditions().end(); it++) {
-    const auto& next_condition = *it;
+    const auto& next_condition = **it;
     if (next_condition.IsExclusive()) {
       continue;
     }
@@ -799,7 +799,7 @@ GlyphSet Merger::ComputeCandidatePatchMergeGlyphs(
   for (auto it = context.glyph_groupings.OrderedConditions().lower_bound(
            last_exclusive);
        it != context.glyph_groupings.OrderedConditions().end(); it++) {
-    const auto& condition = *it;
+    const auto& condition = **it;
 
     if (condition.IsExclusive()) {
       continue;
@@ -1022,16 +1022,16 @@ StatusOr<std::optional<InvalidationSet>> Merger::TryMergingACompositeCondition(
   // Map from candidate triggering segment set to whether merging those segments
   // collapses at least one composite condition into the unitary patch.
   flat_hash_map<SegmentSet, bool> candidate_merges;
-  for (const ActivationCondition& next_condition :
+  for (const ActivationCondition* next_condition :
        context_->glyph_groupings.TriggeringSegmentToConditions(
            base_segment_index)) {
-    if (next_condition.IsUnitary()) {
+    if (next_condition->IsUnitary()) {
       // Unitary conditions only reference a single segment so there is nothing
       // to merge.
       continue;
     }
 
-    SegmentSet triggering_segments = next_condition.TriggeringSegments();
+    SegmentSet triggering_segments = next_condition->TriggeringSegments();
     if (base_is_codepoint_only) {
       // Merge assessment does not allow mixing features and codepoints,
       // so if the base has only codepoints then only merge the codepoint
@@ -1053,8 +1053,7 @@ StatusOr<std::optional<InvalidationSet>> Merger::TryMergingACompositeCondition(
     }
 
     bool is_unitary_after_merge =
-        next_condition
-            .ReplaceSegments(base_segment_index, triggering_segments)
+        next_condition->ReplaceSegments(base_segment_index, triggering_segments)
             .IsUnitary();
     candidate_merges[std::move(triggering_segments)] |= is_unitary_after_merge;
   }

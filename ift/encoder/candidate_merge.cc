@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/container/node_hash_map.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -208,13 +209,17 @@ static Status FindModifiedConditions(
   const auto& conditions_and_glyphs = groupings.ConditionsAndGlyphs();
 
   for (auto s : merged_segments) {
-    for (const auto& c : groupings.TriggeringSegmentToConditions(s)) {
-      auto glyph_it = conditions_and_glyphs.find(c);
+    for (const ActivationCondition* c :
+         groupings.TriggeringSegmentToConditions(s)) {
+      if (modified_conditions.contains(c)) {
+        continue;
+      }
+      auto glyph_it = conditions_and_glyphs.find(*c);
       if (glyph_it == conditions_and_glyphs.end()) {
         return absl::InternalError(
             "Condition which should be present wasn't found.");
       }
-      modified_conditions.try_emplace(&glyph_it->first, &glyph_it->second);
+      modified_conditions.try_emplace(c, &glyph_it->second);
     }
   }
 
@@ -249,14 +254,15 @@ static flat_hash_map<ActivationCondition, GlyphSet> PatchesWithGlyphsOrSegments(
     const SegmentSet& segments) {
   // To more efficiently target our search we can use the glyph_condition_set to
   // locate conditions that intersect with gids.
-  flat_hash_set<ActivationCondition> conditions_of_interest;
+  flat_hash_set<const ActivationCondition*> conditions_of_interest;
   for (glyph_id_t gid : gids) {
-    auto result = context.glyph_groupings.GlyphToCondition(gid);
-    if (!result.has_value()) {
+    const ActivationCondition* result =
+        context.glyph_groupings.GlyphToCondition(gid);
+    if (result == nullptr) {
       continue;
     }
 
-    conditions_of_interest.insert(*result);
+    conditions_of_interest.insert(result);
   }
 
   for (segment_index_t s : segments) {
@@ -266,10 +272,10 @@ static flat_hash_map<ActivationCondition, GlyphSet> PatchesWithGlyphsOrSegments(
   }
 
   flat_hash_map<ActivationCondition, GlyphSet> result;
-  for (const auto& condition : conditions_of_interest) {
+  for (const ActivationCondition* condition : conditions_of_interest) {
     result.insert(std::make_pair(
-        condition,
-        context.glyph_groupings.ConditionsAndGlyphs().at(condition)));
+        *condition,
+        context.glyph_groupings.ConditionsAndGlyphs().at(*condition)));
   }
 
   return result;
@@ -297,9 +303,9 @@ Status CandidateMerge::ComputeInitFontGlyphDelta(
 }
 
 static std::optional<std::pair<ActivationCondition, GlyphSet>>
-FindExistingCondition(
-    const flat_hash_map<ActivationCondition, GlyphSet>& condition_and_glyphs,
-    const ActivationCondition& condition) {
+FindExistingCondition(const absl::node_hash_map<ActivationCondition, GlyphSet>&
+                          condition_and_glyphs,
+                      const ActivationCondition& condition) {
   auto it = condition_and_glyphs.find(condition);
   if (it != condition_and_glyphs.end()) {
     return *it;
@@ -893,14 +899,15 @@ CandidateMerge::ComputePatchMergeDetails(
   // simplification multiple times which could result in a different merged
   // condition (since condition_a and condition_b may already be merged +
   // simplified).
-  flat_hash_set<ActivationCondition> original_conditions;
+  flat_hash_set<const ActivationCondition*> original_conditions;
   for (glyph_id_t g : merged_glyphs) {
-    auto condition = glyph_groupings.GlyphToConditionPrecombination(g);
-    if (!condition.has_value()) {
+    const ActivationCondition* condition =
+        glyph_groupings.GlyphToConditionPrecombination(g);
+    if (condition == nullptr) {
       return absl::InternalError(
           absl::StrCat("Cannot find precombination condition for g", g));
     }
-    original_conditions.insert(*condition);
+    original_conditions.insert(condition);
   }
 
   if (original_conditions.empty()) {
@@ -908,11 +915,8 @@ CandidateMerge::ComputePatchMergeDetails(
         absl::StrCat("Unexpected empty original conditions."));
   }
 
-  std::vector<const ActivationCondition*> cond_ptrs;
-  cond_ptrs.reserve(original_conditions.size());
-  for (const ActivationCondition& cond : original_conditions) {
-    cond_ptrs.push_back(&cond);
-  }
+  std::vector<const ActivationCondition*> cond_ptrs(original_conditions.begin(),
+                                                    original_conditions.end());
   ActivationCondition merged_condition =
       TRY(ActivationCondition::OrAll(cond_ptrs));
 

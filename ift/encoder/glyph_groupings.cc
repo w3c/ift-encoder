@@ -194,8 +194,8 @@ GlyphSet GlyphGroupings::ModifiedGlyphs(const SegmentSet& segments) const {
   GlyphSet glyphs;
   for (segment_index_t s : segments) {
     const auto& conditions = TriggeringSegmentToConditions(s);
-    for (const auto& c : conditions) {
-      glyphs.union_set(ConditionsAndGlyphs().at(c));
+    for (const ActivationCondition* c : conditions) {
+      glyphs.union_set(ConditionsAndGlyphs().at(*c));
     }
   }
   return glyphs;
@@ -203,7 +203,7 @@ GlyphSet GlyphGroupings::ModifiedGlyphs(const SegmentSet& segments) const {
 
 Status GlyphGroupings::RecomputeCombinedConditions() {
   // Find all conditions that are affected by combined_patches_.
-  btree_set<ActivationCondition> affected_conditions;
+  btree_set<const ActivationCondition*, ConditionPtrLess> affected_conditions;
   for (const GlyphSet& gids : TRY(combined_patches_.NonIdentityGroups())) {
     for (glyph_id_t gid : gids) {
       auto it =
@@ -224,9 +224,9 @@ Status GlyphGroupings::RecomputeCombinedConditions() {
   // the affected groups. This complete partition specifies how groups will be
   // merged together.
   GlyphPartition partition = combined_patches_;
-  for (const auto& cond : affected_conditions) {
+  for (const ActivationCondition* cond : affected_conditions) {
     const GlyphSet& gids =
-        conditions_and_glyphs_pre_combination_.ConditionsAndGlyphs().at(cond);
+        conditions_and_glyphs_pre_combination_.ConditionsAndGlyphs().at(*cond);
     TRYV(partition.Union(gids));
   }
 
@@ -235,9 +235,9 @@ Status GlyphGroupings::RecomputeCombinedConditions() {
       conditions_to_merge;
   flat_hash_map<glyph_id_t, GlyphSet> merged_glyphs;
 
-  for (const auto& cond : affected_conditions) {
+  for (const ActivationCondition* cond : affected_conditions) {
     const GlyphSet& gids =
-        conditions_and_glyphs_pre_combination_.ConditionsAndGlyphs().at(cond);
+        conditions_and_glyphs_pre_combination_.ConditionsAndGlyphs().at(*cond);
     std::optional<glyph_id_t> first = gids.min();
     if (!first.has_value()) {
       continue;
@@ -247,16 +247,17 @@ Status GlyphGroupings::RecomputeCombinedConditions() {
 
     if (gids != TRY(partition.GlyphsFor(rep))) {
       // Only record cases where merges happen.
-      RemoveConditionAndGlyphs(cond, false);
+      RemoveConditionAndGlyphs(*cond, false);
 
-      if (cond.IsExclusive()) {
-        combined_exclusive_segments_.insert(*cond.TriggeringSegments().begin());
+      if (cond->IsExclusive()) {
+        combined_exclusive_segments_.insert(
+            *cond->TriggeringSegments().begin());
       }
 
-      conditions_to_merge[rep].push_back(&cond);
+      conditions_to_merge[rep].push_back(cond);
       merged_glyphs[rep].union_set(gids);
     } else {
-      TRYV(AddConditionAndGlyphs(cond, gids, false));
+      TRYV(AddConditionAndGlyphs(*cond, gids, false));
     }
   }
 

@@ -42,17 +42,19 @@ void AllPairsMerger::AssignMergedSegment(const Merger& merger,
     for (segment_index_t s : merged_segments) {
       // precombination representative affected glyphs are recorded this will
       // let us locate any conditions involved with those glyphs post-merge.
-      for (const auto& c :
+      for (const ActivationCondition* c :
            groupings.TriggeringSegmentToConditionsPreCombination(s)) {
-        if (auto rep = pre_comb_map.at(c).min(); rep.has_value()) {
+        if (auto rep = pre_comb_map.at(*c).min(); rep.has_value()) {
           dirty_glyphs_.insert(*rep);
         }
       }
 
-      // Also record any segments involved in conditions directly impacted by the merge.
-      for (const auto& c : groupings.TriggeringSegmentToConditions(s)) {
-        if (!c.IsExclusive()) {
-          dirty_segments_.union_set(c.TriggeringSegments());
+      // Also record any segments involved in conditions directly impacted by
+      // the merge.
+      for (const ActivationCondition* c :
+           groupings.TriggeringSegmentToConditions(s)) {
+        if (!c->IsExclusive()) {
+          dirty_segments_.union_set(c->TriggeringSegments());
         }
       }
     }
@@ -130,17 +132,18 @@ StatusOr<double> AllPairsMerger::NormalizationDivisor(
   absl::flat_hash_set<const ActivationCondition*> seen_conditions;
   uint64_t total_bytes = 0;
   for (segment_index_t s : merged_segments) {
-    for (const auto& c : groupings.TriggeringSegmentToConditions(s)) {
-      if (unicode_range_mode && !c.IsExclusive()) {
+    for (const ActivationCondition* c :
+         groupings.TriggeringSegmentToConditions(s)) {
+      if (unicode_range_mode && !c->IsExclusive()) {
         continue;
       }
-      auto it = conditions_and_glyphs.find(c);
+      if (!seen_conditions.insert(c).second) {
+        continue;
+      }
+      auto it = conditions_and_glyphs.find(*c);
       if (it == conditions_and_glyphs.end()) {
         return absl::InternalError(
             "Condition which should be present wasn't found.");
-      }
-      if (!seen_conditions.insert(&it->first).second) {
-        continue;
       }
       uint32_t patch_size =
           TRY(context.patch_size_cache->GetPatchSize(it->second));
@@ -216,10 +219,11 @@ Status AllPairsMerger::QueueCompositeCandidates(
       ActivationCondition::exclusive_segment(UINT32_MAX, 0);
 
   btree_set<SegmentSet> unique_merge_sets;
-  for (auto it = merger.Context().glyph_groupings.OrderedConditions().lower_bound(
-           last_exclusive);
+  for (auto it =
+           merger.Context().glyph_groupings.OrderedConditions().lower_bound(
+               last_exclusive);
        it != merger.Context().glyph_groupings.OrderedConditions().end(); ++it) {
-    const auto& next_condition = *it;
+    const auto& next_condition = **it;
     if (next_condition.IsExclusive()) {
       continue;
     }
@@ -342,7 +346,8 @@ Status AllPairsMerger::Initialize(Merger& merger) {
 Status AllPairsMerger::RefreshDirtySegments(Merger& merger) {
   const auto& groupings = merger.Context().glyph_groupings;
   for (glyph_id_t gid : dirty_glyphs_) {
-    if (auto cond = groupings.GlyphToCondition(gid); cond.has_value()) {
+    if (const ActivationCondition* cond = groupings.GlyphToCondition(gid);
+        cond != nullptr) {
       dirty_segments_.union_set(cond->TriggeringSegments());
     }
   }
@@ -351,9 +356,10 @@ Status AllPairsMerger::RefreshDirtySegments(Merger& merger) {
   dirty_bases_.intersect(merger.CandidateSegments());
   for (segment_index_t base : dirty_bases_) {
     dirty_segments_.insert(base);
-    for (const auto& c : groupings.TriggeringSegmentToConditions(base)) {
-      if (!c.IsExclusive()) {
-        dirty_segments_.union_set(c.TriggeringSegments());
+    for (const ActivationCondition* c :
+         groupings.TriggeringSegmentToConditions(base)) {
+      if (!c->IsExclusive()) {
+        dirty_segments_.union_set(c->TriggeringSegments());
       }
     }
     TRYV(UpdateActiveSegment(merger, base));
