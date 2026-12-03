@@ -1,10 +1,18 @@
 #ifndef IFT_FREQ_UNICODE_FREQUENCIES_H_
 #define IFT_FREQ_UNICODE_FREQUENCIES_H_
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <initializer_list>
+#include <limits>
 #include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "absl/container/flat_hash_map.h"
+#include "absl/strings/string_view.h"
 #include "hb.h"
 #include "ift/common/int_set.h"
 
@@ -12,6 +20,10 @@ namespace ift::freq {
 
 class UnicodeFrequencies {
  public:
+  enum class CodepointId : uint32_t {
+    kInvalid = std::numeric_limits<uint32_t>::max(),
+  };
+
   UnicodeFrequencies() = default;
   UnicodeFrequencies(UnicodeFrequencies&& other) = default;
   UnicodeFrequencies& operator=(UnicodeFrequencies&& other) = default;
@@ -25,13 +37,33 @@ class UnicodeFrequencies {
 
   bool HasData() const { return max_count_ > 0; }
 
-  absl::string_view Name() const {
-    return name;
+  absl::string_view Name() const { return name_; }
+
+  // Looks up the compact internal id for codepoint `cp`, or
+  // `CodepointId::kInvalid` if `cp` is not present in this dataset.
+  CodepointId LookupCodepointId(uint32_t cp) const {
+    auto it = cp_to_id_.find(cp);
+    if (it == cp_to_id_.end()) {
+      return CodepointId::kInvalid;
+    }
+    return static_cast<CodepointId>(it->second);
   }
 
-  // Add frequency data for the codepoint pair (cp1, cp2).
-  // When cp1 == cp2 this supplies frequency for a single codepoint.
-  void Add(uint32_t cp1, uint32_t cp2, uint64_t count);
+  // Returns the probability of the codepoint with compact internal id `id`,
+  // where `id` was returned by LookupCodepointId() (or
+  // `CodepointId::kInvalid`).
+  double ProbabilityForId(CodepointId id) const {
+    if (max_count_ == 0) {
+      return 0.0;
+    }
+    if (id != CodepointId::kInvalid) {
+      uint32_t raw_id = static_cast<uint32_t>(id);
+      if (has_unigram_.at(raw_id)) {
+        return unigram_probs_.at(raw_id);
+      }
+    }
+    return unknown_probability_;
+  }
 
   // Returns the probability of codepoint cp occurring.
   double ProbabilityFor(uint32_t cp) const;
@@ -44,6 +76,62 @@ class UnicodeFrequencies {
   // respectively.
   double ProbabilityFor(uint32_t cp1, uint32_t cp2, double p1, double p2) const;
 
+  // Returns the probability of the codepoint pair with compact internal ids
+  // (id1, id2) occurring, using pre-calculated unigram probabilities p1 and p2.
+  // Either id may be `CodepointId::kInvalid`. Callers comparing two equal
+  // unknown codepoints should check `cp1 == cp2` before calling this method.
+  double ProbabilityForIds(CodepointId id1, CodepointId id2, double p1,
+                           double p2) const {
+    if (max_count_ == 0) {
+      return 0.0;
+    }
+
+    if (id1 == CodepointId::kInvalid || id2 == CodepointId::kInvalid) {
+      return p1 * p2;
+    }
+
+    uint32_t raw1 = static_cast<uint32_t>(id1);
+    uint32_t raw2 = static_cast<uint32_t>(id2);
+    if (raw1 > raw2) {
+      std::swap(raw1, raw2);
+    }
+
+    // Bounds-check both ids (validates both since 0 <= raw1 <= raw2).
+    (void)id_to_cp_.at(raw2);
+
+    if (raw1 == raw2) {
+      return p1;
+    }
+
+    if (row_offsets_.empty()) {
+      return p1 * p2;
+    }
+
+    uint64_t begin = row_offsets_.at(raw1);
+    uint64_t end = row_offsets_.at(static_cast<size_t>(raw1) + 1);
+    if (begin == end) {
+      return p1 * p2;
+    }
+
+    std::optional<uint64_t> count;
+    if (!col_ids16_.empty()) {
+      count = !counts32_.empty()
+                  ? LookupCsrCount(col_ids16_, counts32_, begin, end, raw2)
+                  : LookupCsrCount(col_ids16_, counts64_, begin, end, raw2);
+    } else {
+      count = !counts32_.empty()
+                  ? LookupCsrCount(col_ids32_, counts32_, begin, end, raw2)
+                  : LookupCsrCount(col_ids32_, counts64_, begin, end, raw2);
+    }
+    if (count.has_value()) {
+      return static_cast<double>(*count) / max_count_double_;
+    }
+
+    // Since we don't have data on P(cp1 n cp2), just assume the probabilities
+    // for P(cp1) and P(cp2) are independent:
+    return p1 * p2;
+  }
+
   // Returns the probability of layout tag occurring.
   double ProbabilityForLayoutTag(hb_tag_t tag) const {
     // TODO(garretrieger): this is a temporary hack (just assumes all tags have
@@ -54,15 +142,53 @@ class UnicodeFrequencies {
 
   // Returns the set of codepoints that frequency data is available for.
   //
-  // Note: the result is recomputed on each call (O(size of the data set)), so
-  // avoid calling this inside a loop.
+  // Note: the result is recomputed on each call (O(number of covered
+  // codepoints)), so avoid calling this inside a loop.
   ift::common::CodepointSet CoveredCodepoints() const;
 
  private:
   friend class UnicodeFrequenciesBuilder;
-  absl::flat_hash_map<uint64_t, double> probabilities_;
+
+  template <typename ColT, typename CountT>
+  static std::optional<uint64_t> LookupCsrCount(
+      const std::vector<ColT>& col_ids, const std::vector<CountT>& counts,
+      uint64_t row_begin, uint64_t row_end, uint32_t target_id) {
+    ColT target = static_cast<ColT>(target_id);
+    const ColT* row_begin_ptr = col_ids.data() + row_begin;
+    const ColT* row_end_ptr = col_ids.data() + row_end;
+    const ColT* it = std::lower_bound(row_begin_ptr, row_end_ptr, target);
+    if (it != row_end_ptr && *it == target) {
+      size_t idx = static_cast<size_t>(it - col_ids.data());
+      return static_cast<uint64_t>(counts.at(idx));
+    }
+    return std::nullopt;
+  }
+
+  // Dense id -> codepoint table for codepoints present in this dataset (in
+  // either unigrams or bigrams).
+  std::vector<uint32_t> id_to_cp_;
+  absl::flat_hash_map<uint32_t, uint32_t> cp_to_id_;
+
+  // Per-id unigram data. has_unigram_[id] is 1 iff
+  // a (cp, cp) unigram entry was present.
+  std::vector<double> unigram_probs_;
+  std::vector<uint8_t> has_unigram_;
+
+  // Upper-triangular CSR storage for bigrams (id1 < id2).
+  // `row_offsets_` is empty when there are no bigrams; otherwise has size
+  // `id_to_cp_.size() + 1`.
+  // Uses compact 16-bit column ids + 32-bit raw counts (6 bytes/entry) when
+  // all ids fit in uint16_t and all counts fit in uint32_t, falling back to
+  // 32-bit column ids and/or 64-bit counts otherwise.
+  std::vector<uint64_t> row_offsets_;
+  std::vector<uint16_t> col_ids16_;
+  std::vector<uint32_t> col_ids32_;
+  std::vector<uint32_t> counts32_;
+  std::vector<uint64_t> counts64_;
+
   uint64_t max_count_ = 0;
-  std::string name = "";
+  double max_count_double_ = 0.0;
+  std::string name_;
   double unknown_probability_ = 1.0;
 };
 
@@ -72,19 +198,41 @@ class UnicodeFrequenciesBuilder {
       std::optional<ift::common::CodepointSet> filter = std::nullopt)
       : filter_(std::move(filter)) {}
 
-  void SetName(absl::string_view value) {
-    name = value;
-  }
+  void SetName(absl::string_view value) { name_ = std::string(value); }
 
   // Add frequency data for the codepoint pair (cp1, cp2).
   // When cp1 == cp2 this supplies frequency for a single codepoint.
   void Add(uint32_t cp1, uint32_t cp2, uint64_t count);
 
-  UnicodeFrequencies Build();
+  UnicodeFrequencies Build() &;
+  UnicodeFrequencies Build() &&;
 
  private:
-  absl::flat_hash_map<uint64_t, uint64_t> frequencies_;
-  std::string name;
+  struct CompactBigram {
+    uint16_t id1;
+    uint16_t id2;
+    uint32_t count;
+  };
+  struct WideBigram {
+    uint32_t id1;
+    uint32_t id2;
+    uint64_t count;
+  };
+
+  uint32_t GetOrAssignId(uint32_t cp);
+  UnicodeFrequencies BuildImpl(bool consume);
+
+  // Unigram counts (accumulated for all codepoints before filtering).
+  absl::flat_hash_map<uint32_t, uint64_t> unigram_counts_;
+
+  // Dense id mapping for all kept codepoints (unigrams and bigrams).
+  absl::flat_hash_map<uint32_t, uint32_t> cp_to_id_;
+  std::vector<uint32_t> id_to_cp_;
+
+  std::vector<CompactBigram> compact_bigrams_;
+  std::vector<WideBigram> wide_bigrams_;
+
+  std::string name_;
   uint64_t max_count_ = 0;
   std::optional<ift::common::CodepointSet> filter_;
 };

@@ -176,12 +176,15 @@ BigramProbabilityCalculator::ComputeSegmentEntry(
 
   unsigned n = definition.codepoints.size();
   entry.cps.reserve(n);
+  entry.cp_ids.reserve(n);
   entry.unigram_probs.reserve(n);
   entry.partial_totals.resize(n, 0.0);
 
   for (unsigned cp : definition.codepoints) {
-    double P_cp = frequencies_.ProbabilityFor(cp);
+    UnicodeFrequencies::CodepointId cp_id = frequencies_.LookupCodepointId(cp);
+    double P_cp = frequencies_.ProbabilityForId(cp_id);
     entry.cps.push_back(cp);
+    entry.cp_ids.push_back(cp_id);
     entry.unigram_probs.push_back(P_cp);
     entry.unigram_total += P_cp;
     entry.max_single_bound = std::max(P_cp, entry.max_single_bound);
@@ -195,17 +198,17 @@ BigramProbabilityCalculator::ComputeSegmentEntry(
         ProbabilityBound(entry.max_single_bound, entry.max_single_bound);
   } else {
     for (unsigned i = 0; i < n; i++) {
+      UnicodeFrequencies::CodepointId id_i = entry.cp_ids[i];
+      double p_i = entry.unigram_probs[i];
       for (unsigned j = i + 1; j < n; j++) {
-        double Pij = frequencies_.ProbabilityFor(
-            entry.cps[i], entry.cps[j], entry.unigram_probs[i],
-            entry.unigram_probs[j]);
+        double p_j = entry.unigram_probs[j];
+        double Pij = frequencies_.ProbabilityForIds(
+                                        id_i, entry.cp_ids[j], p_i, p_j);
         entry.bigram_total += Pij;
         entry.partial_totals[i] += Pij;
         entry.partial_totals[j] += Pij;
 
-        entry.max_pair_bound = std::max(
-            entry.unigram_probs[i] + entry.unigram_probs[j] - Pij,
-            entry.max_pair_bound);
+        entry.max_pair_bound = std::max(p_i + p_j - Pij, entry.max_pair_bound);
         if (entry.max_pair_bound >= 1.0) {
           entry.codepoints_bound = ProbabilityBound(1.0, 1.0);
           entry.saturated = true;
@@ -381,13 +384,13 @@ ProbabilityBound BigramSegmentProbabilityCalculator::ComputeMergedProbability(
       size_t n_inner = inner.cps.size();
 
       for (size_t i = 0; i < n_outer; i++) {
-        uint32_t cp_i = outer.cps[i];
+        UnicodeFrequencies::CodepointId id_i = outer.cp_ids[i];
         double p_i = outer.unigram_probs[i];
         double partial_i_delta = 0.0;
         for (size_t j = 0; j < n_inner; j++) {
           double p_j = inner.unigram_probs[j];
-          double Pij = calculator_->frequencies_.ProbabilityFor(
-              cp_i, inner.cps[j], p_i, p_j);
+          double Pij = calculator_->frequencies_.ProbabilityForIds(
+              id_i, inner.cp_ids[j], p_i, p_j);
           bigram_total += Pij;
           partial_i_delta += Pij;
           partials_inner[j] += Pij;
