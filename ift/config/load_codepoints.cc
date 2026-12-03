@@ -6,6 +6,7 @@
 #include <optional>
 #include <regex>
 #include <sstream>
+#include <utility>
 
 #include "absl/strings/str_cat.h"
 #include "absl/strings/strip.h"
@@ -207,7 +208,7 @@ static Status LoadFrequenciesFromRiegeliIndividual(
 StatusOr<UnicodeFrequencies> LoadFrequenciesFromRiegeli(
     const char* path, std::optional<CodepointSet> filter) {
   auto paths = TRY(ExpandShardedPath(path));
-  UnicodeFrequenciesBuilder builder(filter);
+  UnicodeFrequenciesBuilder builder(std::move(filter));
   for (const auto& path : paths) {
     TRYV(LoadFrequenciesFromRiegeliIndividual(path.c_str(), builder));
   }
@@ -215,7 +216,7 @@ StatusOr<UnicodeFrequencies> LoadFrequenciesFromRiegeli(
   std::filesystem::path p(path);
   builder.SetName(p.filename().string());
 
-  return builder.Build();
+  return std::move(builder).Build();
 }
 
 StatusOr<UnicodeFrequencies> LoadBuiltInFrequencies(
@@ -223,7 +224,7 @@ StatusOr<UnicodeFrequencies> LoadBuiltInFrequencies(
     std::optional<CodepointSet> filter) {
   std::string data_dir = TRY(resolver.GetFrequencyDataDirectory());
   std::string path = StrCat(data_dir, "/", name);
-  return LoadFrequenciesFromRiegeli(path.c_str(), filter);
+  return LoadFrequenciesFromRiegeli(path.c_str(), std::move(filter));
 }
 
 StatusOr<UnicodeFrequencies> LoadBuiltInUnigramFrequencies(
@@ -234,7 +235,7 @@ StatusOr<UnicodeFrequencies> LoadBuiltInUnigramFrequencies(
   // it's present.
   absl::string_view unsharded_name = absl::StripSuffix(name, "@*");
   std::string path = StrCat(data_dir, "/", unsharded_name);
-  return LoadFrequenciesFromRiegeli(path.c_str(), filter);
+  return LoadFrequenciesFromRiegeli(path.c_str(), std::move(filter));
 }
 
 StatusOr<flat_hash_map<std::string, CodepointSet>> BuiltInFrequenciesList(

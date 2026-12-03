@@ -1,5 +1,9 @@
 #include "ift/freq/unicode_frequencies.h"
 
+#include <cstdint>
+#include <stdexcept>
+#include <utility>
+
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "ift/common/int_set.h"
@@ -102,6 +106,245 @@ TEST(UnicodeFrequenciesTest, FilteredBuilder) {
               Not(DoubleEq(unfiltered_freq.ProbabilityFor(2, 3))));
   EXPECT_DOUBLE_EQ(freq.ProbabilityFor(2, 3),
                    unfiltered_freq.ProbabilityFor(100, 200));
+}
+
+TEST(UnicodeFrequenciesTest, LookupCodepointIdAndProbabilityForIds) {
+  UnicodeFrequencies freq{
+      {{10, 10}, 5},
+      {{20, 20}, 10},
+      {{10, 20}, 4},
+      {{30, 40}, 8},  // Bigram-only endpoints (no unigrams).
+  };
+
+  using CodepointId = UnicodeFrequencies::CodepointId;
+  CodepointId id10 = freq.LookupCodepointId(10);
+  CodepointId id20 = freq.LookupCodepointId(20);
+  CodepointId id30 = freq.LookupCodepointId(30);
+  CodepointId id40 = freq.LookupCodepointId(40);
+  CodepointId id_missing = freq.LookupCodepointId(99);
+
+  EXPECT_NE(id10, CodepointId::kInvalid);
+  EXPECT_NE(id20, CodepointId::kInvalid);
+  EXPECT_NE(id30, CodepointId::kInvalid);
+  EXPECT_NE(id40, CodepointId::kInvalid);
+  EXPECT_EQ(id_missing, CodepointId::kInvalid);
+
+  EXPECT_DOUBLE_EQ(freq.ProbabilityForId(id10), 5.0 / 10.0);
+  EXPECT_DOUBLE_EQ(freq.ProbabilityForId(id30), 1.0 / 10.0);
+  EXPECT_DOUBLE_EQ(freq.ProbabilityForId(id_missing), 1.0 / 10.0);
+
+  double p10 = freq.ProbabilityForId(id10);
+  double p20 = freq.ProbabilityForId(id20);
+  double p_unknown = freq.ProbabilityForId(id_missing);
+
+  EXPECT_DOUBLE_EQ(freq.ProbabilityForIds(id10, id20, p10, p20), 4.0 / 10.0);
+  EXPECT_DOUBLE_EQ(freq.ProbabilityForIds(id20, id10, p20, p10), 4.0 / 10.0);
+  EXPECT_DOUBLE_EQ(freq.ProbabilityForIds(id10, id10, p10, p10), p10);
+  // Two unknown codepoints must NOT collide as equal in ProbabilityForIds.
+  EXPECT_DOUBLE_EQ(
+      freq.ProbabilityForIds(id_missing, id_missing, p_unknown, p_unknown),
+      p_unknown * p_unknown);
+  // Whereas ProbabilityFor(cp, cp, p, p) returns p even for an unknown cp.
+  EXPECT_DOUBLE_EQ(freq.ProbabilityFor(99, 99, p_unknown, p_unknown),
+                   p_unknown);
+}
+
+TEST(UnicodeFrequenciesTest, OutOfBoundsCodepointIdThrows) {
+  using CodepointId = UnicodeFrequencies::CodepointId;
+  UnicodeFrequencies freq{
+      {{10, 10}, 5},
+      {{20, 20}, 10},
+      {{10, 20}, 4},
+  };
+  CodepointId id10 = freq.LookupCodepointId(10);
+  CodepointId bogus_id = static_cast<CodepointId>(999);
+
+  EXPECT_THROW(freq.ProbabilityForId(bogus_id), std::out_of_range);
+  EXPECT_THROW(freq.ProbabilityForIds(id10, bogus_id, 0.5, 0.1),
+               std::out_of_range);
+  EXPECT_THROW(freq.ProbabilityForIds(bogus_id, id10, 0.1, 0.5),
+               std::out_of_range);
+  EXPECT_THROW(freq.ProbabilityForIds(bogus_id, bogus_id, 0.1, 0.1),
+               std::out_of_range);
+
+  // Also fail fast on unigram-only datasets where row_offsets_ is empty.
+  UnicodeFrequencies unigrams_only{
+      {{10, 10}, 5},
+      {{20, 20}, 10},
+  };
+  CodepointId uni_id10 = unigrams_only.LookupCodepointId(10);
+  EXPECT_THROW(unigrams_only.ProbabilityForId(bogus_id), std::out_of_range);
+  EXPECT_THROW(unigrams_only.ProbabilityForIds(uni_id10, bogus_id, 0.5, 0.1),
+               std::out_of_range);
+  EXPECT_THROW(unigrams_only.ProbabilityForIds(bogus_id, bogus_id, 0.1, 0.1),
+               std::out_of_range);
+}
+
+TEST(UnicodeFrequenciesTest, FilteredOutAllEntries) {
+  UnicodeFrequenciesBuilder builder(CodepointSet{1, 2});
+  builder.Add(99, 99, 50);
+  builder.Add(100, 101, 100);
+
+  UnicodeFrequencies freq = std::move(builder).Build();
+  EXPECT_TRUE(freq.HasData());
+  EXPECT_EQ(freq.CoveredCodepoints(), (CodepointSet{}));
+  EXPECT_EQ(freq.LookupCodepointId(1),
+            UnicodeFrequencies::CodepointId::kInvalid);
+  EXPECT_EQ(freq.LookupCodepointId(99),
+            UnicodeFrequencies::CodepointId::kInvalid);
+  EXPECT_DOUBLE_EQ(freq.ProbabilityFor(1), 1.0 / 100.0);
+  EXPECT_DOUBLE_EQ(freq.ProbabilityFor(1, 2), (1.0 / 100.0) * (1.0 / 100.0));
+  EXPECT_THROW(
+      freq.ProbabilityForId(static_cast<UnicodeFrequencies::CodepointId>(0)),
+      std::out_of_range);
+}
+
+TEST(UnicodeFrequenciesTest, DirectWideCounts) {
+  constexpr uint64_t kLargeCount = 3000000000ULL;  // Fits in uint32_t.
+  constexpr uint64_t kWideCount = 5000000000ULL;   // Exceeds uint32_t.
+
+  UnicodeFrequenciesBuilder builder;
+  builder.Add(1, 1, kLargeCount);
+  builder.Add(2, 2, kLargeCount);
+  builder.Add(1, 2, kLargeCount);
+  builder.Add(2, 1, kLargeCount);  // Merged sum = 6,000,000,000 > UINT32_MAX.
+  builder.Add(3, 4, kWideCount);   // Directly > UINT32_MAX (uses counts64_).
+
+  UnicodeFrequencies freq = std::move(builder).Build();
+  const double expected_max = static_cast<double>(kLargeCount * 2);
+  EXPECT_DOUBLE_EQ(freq.ProbabilityFor(1, 2), 1.0);
+  EXPECT_DOUBLE_EQ(freq.ProbabilityFor(3, 4),
+                   static_cast<double>(kWideCount) / expected_max);
+  EXPECT_DOUBLE_EQ(freq.ProbabilityFor(1),
+                   static_cast<double>(kLargeCount) / expected_max);
+}
+
+TEST(UnicodeFrequenciesTest, DuplicateBigramPromotionToWideCounts) {
+  constexpr uint64_t kLargeCount = 3000000000ULL;  // Fits in uint32_t.
+
+  // All individual counts fit in uint32_t so Build() starts on counts32_ and
+  // promotes to counts64_ when the duplicate pair sum overflows UINT32_MAX.
+  UnicodeFrequenciesBuilder builder;
+  builder.Add(1, 1, kLargeCount);
+  builder.Add(2, 2, kLargeCount);
+  builder.Add(1, 2, kLargeCount);
+  builder.Add(2, 1, kLargeCount);  // Merged sum = 6,000,000,000 > UINT32_MAX.
+  builder.Add(3, 4, 12345);
+
+  UnicodeFrequencies freq = std::move(builder).Build();
+  const double expected_max = static_cast<double>(kLargeCount * 2);
+  EXPECT_DOUBLE_EQ(freq.ProbabilityFor(1, 2), 1.0);
+  EXPECT_DOUBLE_EQ(freq.ProbabilityFor(3, 4), 12345.0 / expected_max);
+  EXPECT_DOUBLE_EQ(freq.ProbabilityFor(1),
+                   static_cast<double>(kLargeCount) / expected_max);
+}
+
+TEST(UnicodeFrequenciesTest, WideCodepointIdsFallback) {
+  // Exceed UINT16_MAX distinct codepoints to exercise the 32-bit CSR col path.
+  UnicodeFrequenciesBuilder builder;
+  constexpr uint32_t kNumCodepoints = 66000;
+  for (uint32_t cp = 1; cp <= kNumCodepoints; ++cp) {
+    builder.Add(cp, cp, cp);
+  }
+  builder.Add(1, kNumCodepoints, 12345);
+  builder.Add(kNumCodepoints - 1, kNumCodepoints, 54321);
+
+  UnicodeFrequencies freq = std::move(builder).Build();
+  EXPECT_DOUBLE_EQ(freq.ProbabilityFor(1, kNumCodepoints),
+                   12345.0 / static_cast<double>(kNumCodepoints));
+  EXPECT_DOUBLE_EQ(freq.ProbabilityFor(kNumCodepoints - 1, kNumCodepoints),
+                   54321.0 / static_cast<double>(kNumCodepoints));
+  EXPECT_DOUBLE_EQ(freq.ProbabilityFor(1),
+                   1.0 / static_cast<double>(kNumCodepoints));
+  EXPECT_EQ(freq.CoveredCodepoints().size(), kNumCodepoints);
+}
+
+TEST(UnicodeFrequenciesTest, WideCodepointIdsAndWideCountsFallback) {
+  // Exercise col_ids32_ + counts64_ both via direct wide count and via
+  // duplicate-triggered promotion.
+  constexpr uint32_t kNumCodepoints = 66000;
+  constexpr uint64_t kLargeCount = 3000000000ULL;
+  constexpr uint64_t kWideCount = 5000000000ULL;
+
+  // Path 1: col_ids32_ with direct uint64_t count.
+  {
+    UnicodeFrequenciesBuilder builder;
+    for (uint32_t cp = 1; cp <= kNumCodepoints; ++cp) {
+      builder.Add(cp, cp, cp);
+    }
+    builder.Add(1, kNumCodepoints, kWideCount);
+    builder.Add(kNumCodepoints - 1, kNumCodepoints, 54321);
+
+    UnicodeFrequencies freq = std::move(builder).Build();
+    const double expected_max = static_cast<double>(kWideCount);
+    EXPECT_DOUBLE_EQ(freq.ProbabilityFor(1, kNumCodepoints), 1.0);
+    EXPECT_DOUBLE_EQ(freq.ProbabilityFor(kNumCodepoints - 1, kNumCodepoints),
+                     54321.0 / expected_max);
+  }
+
+  // Path 2: col_ids32_ starting on counts32_ and promoting to counts64_.
+  {
+    UnicodeFrequenciesBuilder builder;
+    for (uint32_t cp = 1; cp <= kNumCodepoints; ++cp) {
+      builder.Add(cp, cp, cp);
+    }
+    builder.Add(1, kNumCodepoints, kLargeCount);
+    builder.Add(kNumCodepoints, 1, kLargeCount + 1);
+    builder.Add(kNumCodepoints - 1, kNumCodepoints, 54321);
+
+    UnicodeFrequencies freq = std::move(builder).Build();
+    const double expected_max = static_cast<double>(kLargeCount * 2 + 1);
+    EXPECT_DOUBLE_EQ(freq.ProbabilityFor(1, kNumCodepoints), 1.0);
+    EXPECT_DOUBLE_EQ(freq.ProbabilityFor(kNumCodepoints - 1, kNumCodepoints),
+                     54321.0 / expected_max);
+  }
+}
+
+TEST(UnicodeFrequenciesTest, MidTablePromotionResumeAndFilteredUnigrams) {
+  constexpr uint64_t kHalfPlus = 3000000000ULL;  // Fits in uint32_t.
+
+  UnicodeFrequenciesBuilder builder(CodepointSet{10, 20, 30, 40, 50, 60});
+  // Filtered-out duplicate unigram exceeds UINT32_MAX when summed and sets
+  // max_count_, while remaining absent from CoveredCodepoints().
+  builder.Add(99, 99, kHalfPlus);
+  builder.Add(99, 99, kHalfPlus);
+
+  // Kept unigrams assign initial dense ids 0 (10), 1 (20), 2 (30).
+  builder.Add(10, 10, 100);
+  builder.Add(20, 20, 200);
+  builder.Add(30, 30, 300);
+
+  // Row 0 (cp 10): duplicate pair whose merged sum fits in uint32_t, shifting
+  // compacted_pos < row_begin before row 1 promotes to uint64_t.
+  builder.Add(10, 40, 1000);
+  builder.Add(40, 10, 2000);
+  builder.Add(10, 50, 5000);
+
+  // Row 1 (cp 20): duplicate pair whose merged sum overflows uint32_t after
+  // row 0 was already compacted, plus a non-overflowing pair on the same row.
+  builder.Add(20, 40, kHalfPlus);
+  builder.Add(40, 20, kHalfPlus + 100);
+  builder.Add(20, 50, 7000);
+
+  // Row 2 (cp 30): follows promoted row 1 with both duplicate and unique pairs.
+  builder.Add(30, 50, 3000);
+  builder.Add(50, 30, 4000);
+  builder.Add(30, 60, 8000);
+
+  UnicodeFrequencies freq = std::move(builder).Build();
+  const double max_count = static_cast<double>(kHalfPlus * 2 + 100);
+
+  EXPECT_EQ(freq.CoveredCodepoints(), (CodepointSet{10, 20, 30}));
+  EXPECT_EQ(freq.LookupCodepointId(99),
+            UnicodeFrequencies::CodepointId::kInvalid);
+  EXPECT_DOUBLE_EQ(freq.ProbabilityFor(99), 1.0 / max_count);
+  EXPECT_DOUBLE_EQ(freq.ProbabilityFor(10), 100.0 / max_count);
+  EXPECT_DOUBLE_EQ(freq.ProbabilityFor(10, 40), 3000.0 / max_count);
+  EXPECT_DOUBLE_EQ(freq.ProbabilityFor(10, 50), 5000.0 / max_count);
+  EXPECT_DOUBLE_EQ(freq.ProbabilityFor(20, 40), 1.0);
+  EXPECT_DOUBLE_EQ(freq.ProbabilityFor(20, 50), 7000.0 / max_count);
+  EXPECT_DOUBLE_EQ(freq.ProbabilityFor(30, 50), 7000.0 / max_count);
+  EXPECT_DOUBLE_EQ(freq.ProbabilityFor(30, 60), 8000.0 / max_count);
 }
 
 }  // namespace ift::freq

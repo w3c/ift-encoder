@@ -67,6 +67,7 @@ class BigramProbabilityCalculator : public ProbabilityCalculator {
     ProbabilityBound codepoints_bound;
     ProbabilityBound bound;
     std::vector<uint32_t> cps;
+    std::vector<UnicodeFrequencies::CodepointId> cp_ids;
     std::vector<double> unigram_probs;
     std::vector<double> partial_totals;
     double unigram_total = 0.0;
