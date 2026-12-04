@@ -1,17 +1,18 @@
 #ifndef IFT_ENCODER_WOFF2_PATCH_SIZE_CACHE_H_
 #define IFT_ENCODER_WOFF2_PATCH_SIZE_CACHE_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <utility>
 #include <vector>
 
-#include "absl/container/flat_hash_map.h"
 #include "absl/log/log.h"
 #include "absl/status/statusor.h"
 #include "hb.h"
 #include "ift/common/font_data.h"
 #include "ift/common/int_set.h"
+#include "ift/common/lru_cache.h"
 #include "ift/common/try.h"
 #include "ift/dep_graph/unicode_edges.h"
 #include "ift/encoder/patch_size_cache.h"
@@ -25,7 +26,8 @@ namespace ift::encoder {
 class Woff2PatchSizeCache : public PatchSizeCache {
  public:
   Woff2PatchSizeCache(hb_face_t* original_face, SubsetDefinition base_subset,
-                      uint32_t brotli_quality);
+                      uint32_t brotli_quality,
+                      size_t max_cache_size = PATCH_SIZE_CACHE_SIZE);
 
   absl::StatusOr<uint32_t> GetPatchSize(
       const ift::common::GlyphSet& gids) override;
@@ -35,6 +37,7 @@ class Woff2PatchSizeCache : public PatchSizeCache {
   }
 
   uint64_t BrotliCallCount() const { return brotli_call_count_; }
+  size_t CacheSize() const { return cache_.size(); }
 
   absl::StatusOr<ift::common::GlyphSet> BaseGlyphs() const;
 
@@ -43,7 +46,7 @@ class Woff2PatchSizeCache : public PatchSizeCache {
   SubsetDefinition base_subset_;
   uint32_t brotli_quality_;
   dep_graph::UnicodeEdges unicode_edges_;
-  absl::flat_hash_map<ift::common::GlyphSet, uint32_t> cache_;
+  ift::common::LruCache<ift::common::GlyphSet, uint32_t> cache_;
   uint64_t brotli_call_count_ = 0;
 };
 

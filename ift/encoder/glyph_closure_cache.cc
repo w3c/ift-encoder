@@ -48,22 +48,25 @@ hb_face_unique_ptr RemoveCmapTable(hb_face_t* face) {
 }  // namespace
 
 StatusOr<std::unique_ptr<GlyphClosureCache>> GlyphClosureCache::Create(
-    hb_face_t* face, const DataFileResolver& resolver) {
+    hb_face_t* face, const DataFileResolver& resolver, size_t max_cache_size) {
   auto preprocessed_with_cmap = make_hb_face(hb_subset_preprocess(face));
   auto unicode_edges = TRY(UnicodeEdges::ComputeUnicodeDependencyEdges(
       preprocessed_with_cmap.get(), resolver));
   auto without_cmap = RemoveCmapTable(preprocessed_with_cmap.get());
   auto preprocessed_face =
       make_hb_face(hb_subset_preprocess(without_cmap.get()));
-  return std::unique_ptr<GlyphClosureCache>(new GlyphClosureCache(
-      face, std::move(preprocessed_face), std::move(unicode_edges)));
+  return std::unique_ptr<GlyphClosureCache>(
+      new GlyphClosureCache(face, std::move(preprocessed_face),
+                            std::move(unicode_edges), max_cache_size));
 }
 
 GlyphClosureCache::GlyphClosureCache(hb_face_t* original_face,
                                      hb_face_unique_ptr preprocessed_face,
-                                     dep_graph::UnicodeEdges unicode_edges)
+                                     dep_graph::UnicodeEdges unicode_edges,
+                                     size_t max_cache_size)
     : original_face_(make_hb_face(hb_face_reference(original_face))),
       preprocessed_face_(std::move(preprocessed_face)),
+      glyph_closure_cache_("glyph closure", max_cache_size),
       unicode_edges_(std::move(unicode_edges)) {}
 
 StatusOr<GlyphSet> GlyphClosureCache::SegmentClosure(
@@ -189,10 +192,10 @@ CodepointSet GlyphClosureCache::UnicodeClosure(const CodepointSet& unicodes,
 
 StatusOr<GlyphSet> GlyphClosureCache::GlyphClosure(
     const SubsetDefinition& segment) {
-  auto it = glyph_closure_cache_.find(segment);
-  if (it != glyph_closure_cache_.end()) {
+  if (GlyphSet* cached = glyph_closure_cache_.Find(segment);
+      cached != nullptr) {
     glyph_closure_cache_hit_++;
-    return it->second;
+    return *cached;
   }
 
   glyph_closure_cache_miss_++;
@@ -242,9 +245,10 @@ StatusOr<GlyphSet> GlyphClosureCache::GlyphClosure(
   hb_map_values(new_to_old, gids.get());
   hb_subset_plan_destroy(plan);
 
-  glyph_closure_cache_.insert(std::pair(segment, GlyphSet(gids)));
+  GlyphSet result(gids);
+  glyph_closure_cache_.Put(segment, result);
 
-  return GlyphSet(gids);
+  return result;
 }
 
 CodepointSet GlyphClosureCache::CodepointsForGlyphs(
