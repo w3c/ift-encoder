@@ -13,6 +13,7 @@
 #include "ift/common/test_font_loader.h"
 #include "ift/common/woff2.h"
 #include "ift/encoder/init_subset_defaults.h"
+#include "ift/encoder/patch_size_cache.h"
 #include "ift/encoder/subset_definition.h"
 
 using ift::common::CodepointSet;
@@ -142,6 +143,71 @@ TEST_F(Woff2PatchSizeCacheTest, EstimatedWoff2PatchSizeCache) {
   uint32_t oob_gid = hb_face_get_glyph_count(roboto.get());
   auto oob_size = direct->GetPatchSize(GlyphSet{oob_gid});
   EXPECT_TRUE(absl::IsNotFound(oob_size.status())) << oob_size.status();
+}
+
+TEST_F(Woff2PatchSizeCacheTest, PatchSizeCacheImplLruEviction) {
+  PatchSizeCacheImpl cache(roboto.get(), /*brotli_quality=*/1,
+                           /*max_cache_size=*/2);
+
+  GlyphSet patch_a{44};
+  GlyphSet patch_b{45};
+  GlyphSet patch_c{46};
+
+  uint32_t size_a = *cache.GetPatchSize(patch_a);
+  uint32_t size_b = *cache.GetPatchSize(patch_b);
+  EXPECT_EQ(cache.CacheSize(), 2u);
+  EXPECT_EQ(cache.BrotliCallCount(), 2u);
+
+  // Hit patch_a to promote it above patch_b.
+  EXPECT_EQ(*cache.GetPatchSize(patch_a), size_a);
+  EXPECT_EQ(cache.BrotliCallCount(), 2u);
+
+  // Insert patch_c; should evict patch_b.
+  ASSERT_TRUE(cache.GetPatchSize(patch_c).ok());
+  EXPECT_EQ(cache.CacheSize(), 2u);
+  EXPECT_EQ(cache.BrotliCallCount(), 3u);
+
+  // patch_a is still cached.
+  EXPECT_EQ(*cache.GetPatchSize(patch_a), size_a);
+  EXPECT_EQ(cache.BrotliCallCount(), 3u);
+
+  // patch_b was evicted and must be recomputed.
+  EXPECT_EQ(*cache.GetPatchSize(patch_b), size_b);
+  EXPECT_EQ(cache.BrotliCallCount(), 4u);
+  EXPECT_EQ(cache.CacheSize(), 2u);
+}
+
+TEST_F(Woff2PatchSizeCacheTest, Woff2PatchSizeCacheLruEviction) {
+  SubsetDefinition base_subset;
+  Woff2PatchSizeCache cache(roboto.get(), base_subset, /*brotli_quality=*/1,
+                            /*max_cache_size=*/2);
+
+  GlyphSet patch_a{44};
+  GlyphSet patch_b{45};
+  GlyphSet patch_c{46};
+
+  uint32_t size_a = *cache.GetPatchSize(patch_a);
+  uint32_t size_b = *cache.GetPatchSize(patch_b);
+  EXPECT_EQ(cache.CacheSize(), 2u);
+  EXPECT_EQ(cache.BrotliCallCount(), 2u);
+
+  // Hit patch_a to promote it above patch_b.
+  EXPECT_EQ(*cache.GetPatchSize(patch_a), size_a);
+  EXPECT_EQ(cache.BrotliCallCount(), 2u);
+
+  // Insert patch_c; should evict patch_b.
+  ASSERT_TRUE(cache.GetPatchSize(patch_c).ok());
+  EXPECT_EQ(cache.CacheSize(), 2u);
+  EXPECT_EQ(cache.BrotliCallCount(), 3u);
+
+  // patch_a is still cached.
+  EXPECT_EQ(*cache.GetPatchSize(patch_a), size_a);
+  EXPECT_EQ(cache.BrotliCallCount(), 3u);
+
+  // patch_b was evicted and must be recomputed.
+  EXPECT_EQ(*cache.GetPatchSize(patch_b), size_b);
+  EXPECT_EQ(cache.BrotliCallCount(), 4u);
+  EXPECT_EQ(cache.CacheSize(), 2u);
 }
 
 }  // namespace ift::encoder

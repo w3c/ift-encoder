@@ -22,7 +22,6 @@ cc_library(
     ],
     hdrs = [
         "bigram_probability_calculator.h",
-        "lru_cache.h",
         "probability_calculator.h",
         "segment_probability_cache.h",
         "unicode_frequencies.h",
@@ -97,16 +96,6 @@ cc_library(
         "//ift/encoder:common",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
-    ],
-)
-
-cc_test(
-    name = "lru_cache_test",
-    srcs = ["lru_cache_test.cc"],
-    deps = [
-        ":freq",
-        "@googletest//:gtest",
-        "@googletest//:gtest_main",
     ],
 )
 

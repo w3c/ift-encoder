@@ -1,10 +1,11 @@
-#include "ift/freq/lru_cache.h"
+#include "ift/common/lru_cache.h"
 
 #include <string>
+#include <utility>
 
 #include "gtest/gtest.h"
 
-namespace ift::freq {
+namespace ift::common {
 namespace {
 
 TEST(LruCacheTest, BasicPutAndGet) {
@@ -44,6 +45,47 @@ TEST(LruCacheTest, Eviction) {
   EXPECT_EQ(cache["a"], 0);  // will evict "b"
   EXPECT_EQ(cache["b"], 0);
   EXPECT_EQ(cache.size(), 3);
+}
+
+TEST(LruCacheTest, FindAndPut) {
+  LruCache<std::string, int> cache("test", 2);
+
+  EXPECT_EQ(cache.Find("a"), nullptr);
+  EXPECT_EQ(cache.size(), 0);
+
+  cache.Put("a", 1);
+  cache.Put("b", 2);
+  EXPECT_EQ(cache.size(), 2);
+
+  // Access "a" to promote it to MRU, making "b" LRU.
+  int* val_a = cache.Find("a");
+  ASSERT_NE(val_a, nullptr);
+  EXPECT_EQ(*val_a, 1);
+
+  // Inserting "c" should evict "b", keeping "a" and "c".
+  cache.Put("c", 3);
+  EXPECT_EQ(cache.size(), 2);
+  EXPECT_EQ(cache.Find("b"), nullptr);
+  ASSERT_NE(cache.Find("a"), nullptr);
+  EXPECT_EQ(*cache.Find("a"), 1);
+  ASSERT_NE(cache.Find("c"), nullptr);
+  EXPECT_EQ(*cache.Find("c"), 3);
+
+  // Updating an existing key should overwrite its value and not evict.
+  cache.Put("a", 10);
+  EXPECT_EQ(cache.size(), 2);
+  ASSERT_NE(cache.Find("a"), nullptr);
+  EXPECT_EQ(*cache.Find("a"), 10);
+  ASSERT_NE(cache.Find("c"), nullptr);
+  EXPECT_EQ(*cache.Find("c"), 3);
+}
+
+TEST(LruCacheTest, FindAndPutZeroCapacity) {
+  LruCache<std::string, int> cache("test", 0);
+
+  cache.Put("a", 1);
+  EXPECT_EQ(cache.size(), 0);
+  EXPECT_EQ(cache.Find("a"), nullptr);
 }
 
 TEST(LruCacheTest, Clear) {
@@ -86,13 +128,23 @@ TEST(LruCacheTest, NoKeyCopyOnHit) {
   cache[key1] = 1;  // Miss, inserts and copies key1.
   EXPECT_EQ(key1.copy_count, 1);
 
-  // Now hit it.
+  // Now hit it via operator[].
   int& val = cache[key1];
   EXPECT_EQ(val, 1);
 
   // Accessing existing key should not copy it.
   EXPECT_EQ(key1.copy_count, 1);
+
+  // Hit it via Find and update via Put; neither should copy key1.
+  int* found = cache.Find(key1);
+  ASSERT_NE(found, nullptr);
+  EXPECT_EQ(*found, 1);
+  EXPECT_EQ(key1.copy_count, 1);
+
+  cache.Put(key1, 2);
+  EXPECT_EQ(key1.copy_count, 1);
+  EXPECT_EQ(*cache.Find(key1), 2);
 }
 
 }  // namespace
-}  // namespace ift::freq
+}  // namespace ift::common

@@ -12,9 +12,9 @@
 #include "absl/strings/string_view.h"
 #include "hb.h"
 #include "ift/common/int_set.h"
+#include "ift/common/lru_cache.h"
 #include "ift/encoder/segment_list.h"
 #include "ift/encoder/subset_definition.h"
-#include "ift/freq/lru_cache.h"
 #include "ift/freq/probability_bound.h"
 #include "ift/freq/probability_calculator.h"
 #include "ift/freq/unicode_frequencies.h"
@@ -91,7 +91,8 @@ class BigramProbabilityCalculator : public ProbabilityCalculator {
       const ift::encoder::SubsetDefinition& definition) const;
 
   UnicodeFrequencies frequencies_;
-  mutable LruCache<ift::common::CodepointSet, std::optional<ProbabilityBound>>
+  mutable ift::common::LruCache<ift::common::CodepointSet,
+                                std::optional<ProbabilityBound>>
       cache_;
 };
 

@@ -11,10 +11,10 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "ift/common/int_set.h"
+#include "ift/common/lru_cache.h"
 #include "ift/encoder/segment_list.h"
 #include "ift/encoder/subset_definition.h"
 #include "ift/freq/bigram_probability_calculator.h"
-#include "ift/freq/lru_cache.h"
 #include "ift/freq/probability_bound.h"
 #include "ift/freq/probability_calculator.h"
 #include "ift/freq/unicode_frequencies.h"
@@ -67,7 +67,9 @@ class UnigramProbabilityCalculator : public ProbabilityCalculator {
 
  private:
   UnicodeFrequencies frequencies_;
-  mutable LruCache<ift::common::CodepointSet, std::optional<double>> cache_;
+  mutable ift::common::LruCache<ift::common::CodepointSet,
+                                std::optional<double>>
+      cache_;
 };
 
 }  // namespace ift::freq

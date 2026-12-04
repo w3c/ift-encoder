@@ -1,11 +1,11 @@
 #include "ift/encoder/woff2_patch_size_cache.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <utility>
 #include <vector>
 
-#include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
@@ -36,13 +36,14 @@ namespace ift::encoder {
 
 Woff2PatchSizeCache::Woff2PatchSizeCache(hb_face_t* original_face,
                                          SubsetDefinition base_subset,
-                                         uint32_t brotli_quality)
+                                         uint32_t brotli_quality,
+                                         size_t max_cache_size)
     : preprocessed_face_(make_hb_face(hb_subset_preprocess(original_face))),
       base_subset_(std::move(base_subset)),
       brotli_quality_(brotli_quality),
       unicode_edges_(
           UnicodeEdges::ComputeCmapAndUVSEdges(preprocessed_face_.get())),
-      cache_() {
+      cache_("woff2 patch size", max_cache_size) {
   AddInitSubsetDefaults(base_subset_);
 }
 
@@ -66,9 +67,8 @@ StatusOr<GlyphSet> Woff2PatchSizeCache::BaseGlyphs() const {
 }
 
 StatusOr<uint32_t> Woff2PatchSizeCache::GetPatchSize(const GlyphSet& gids) {
-  auto it = cache_.find(gids);
-  if (it != cache_.end()) {
-    return it->second;
+  if (uint32_t* cached = cache_.Find(gids); cached != nullptr) {
+    return *cached;
   }
 
   brotli_call_count_++;
@@ -94,7 +94,7 @@ StatusOr<uint32_t> Woff2PatchSizeCache::GetPatchSize(const GlyphSet& gids) {
   FontData woff2 = TRY(Woff2::EncodeWoff2(
       subset_data.str(), /*glyf_transform=*/true, brotli_quality_));
   uint32_t size = woff2.size();
-  cache_[gids] = size;
+  cache_.Put(gids, size);
   return size;
 }
 

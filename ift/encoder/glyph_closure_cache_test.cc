@@ -300,4 +300,37 @@ TEST_F(GlyphClosureCacheTest, GlyphClosure_UvsBeforeDecomposition) {
   EXPECT_TRUE(gids->contains(16687));
 }
 
+TEST_F(GlyphClosureCacheTest, LruEviction) {
+  auto cache = GlyphClosureCache::Create(roboto.get(), *resolver,
+                                         /*max_cache_size=*/2);
+  ASSERT_TRUE(cache.ok()) << cache.status();
+
+  ASSERT_TRUE((*cache)->GlyphClosure({'a'}).ok());
+  ASSERT_TRUE((*cache)->GlyphClosure({'b'}).ok());
+  EXPECT_EQ((*cache)->CacheSize(), 2u);
+  EXPECT_EQ((*cache)->CacheHits(), 0u);
+  EXPECT_EQ((*cache)->CacheMisses(), 2u);
+
+  // Access 'a' to promote it above 'b'.
+  ASSERT_TRUE((*cache)->GlyphClosure({'a'}).ok());
+  EXPECT_EQ((*cache)->CacheHits(), 1u);
+  EXPECT_EQ((*cache)->CacheMisses(), 2u);
+
+  // Inserting 'c' should evict 'b' (LRU), keeping 'a' and 'c'.
+  ASSERT_TRUE((*cache)->GlyphClosure({'c'}).ok());
+  EXPECT_EQ((*cache)->CacheSize(), 2u);
+  EXPECT_EQ((*cache)->CacheMisses(), 3u);
+
+  // 'a' is still cached.
+  ASSERT_TRUE((*cache)->GlyphClosure({'a'}).ok());
+  EXPECT_EQ((*cache)->CacheHits(), 2u);
+  EXPECT_EQ((*cache)->CacheMisses(), 3u);
+
+  // 'b' was evicted, so querying it again is a miss.
+  ASSERT_TRUE((*cache)->GlyphClosure({'b'}).ok());
+  EXPECT_EQ((*cache)->CacheHits(), 2u);
+  EXPECT_EQ((*cache)->CacheMisses(), 4u);
+  EXPECT_EQ((*cache)->CacheSize(), 2u);
+}
+
 }  // namespace ift::encoder
