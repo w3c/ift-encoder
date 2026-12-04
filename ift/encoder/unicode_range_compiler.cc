@@ -196,6 +196,7 @@ StatusOr<UnicodeRangeCompiler::Encoding> UnicodeRangeCompiler::Compile() const {
       return absl::InternalError("Failed to create subset input.");
     }
     subset_def.ConfigureInput(input, preprocessed_face.get());
+    subsetter_settings_.ConfigureInput(input);
 
     hb_face_unique_ptr subset_face =
         make_hb_face(hb_subset_or_fail(preprocessed_face.get(), input));

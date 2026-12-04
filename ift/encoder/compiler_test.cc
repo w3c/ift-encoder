@@ -12,6 +12,7 @@
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
 #include "gtest/gtest.h"
+#include "hb-ot.h"
 #include "ift/client/fontations_client.h"
 #include "ift/common/axis_range.h"
 #include "ift/common/binary_patch.h"
@@ -21,6 +22,7 @@
 #include "ift/common/int_set.h"
 #include "ift/common/test_font_loader.h"
 #include "ift/encoder/subset_definition.h"
+#include "ift/encoder/subsetter_settings.h"
 #include "ift/proto/ift_table.h"
 #include "ift/proto/patch_encoding.h"
 #include "ift/proto/patch_map.h"
@@ -152,6 +154,17 @@ class CompilerTest : public ::testing::Test {
     return result;
   }
 };
+
+IntSet NameIds(const FontData& font_data) {
+  auto face = font_data.face();
+  IntSet name_ids;
+  unsigned count = 0;
+  const hb_ot_name_entry_t* entries = hb_ot_name_list_names(face.get(), &count);
+  for (unsigned i = 0; i < count; i++) {
+    name_ids.insert(entries[i].name_id);
+  }
+  return name_ids;
+}
 
 StatusOr<bool> PatchHasGvar(const flat_hash_map<std::string, FontData>& patches,
                             const std::string& url) {
@@ -405,6 +418,98 @@ TEST_F(CompilerTest, Encode_TwoSubsets) {
 
   graph expected{{"ad", {"abcd"}}, {"abcd", {}}};
   ASSERT_EQ(g, expected);
+}
+
+TEST_F(CompilerTest, Encode_DefaultRetainedNameIds) {
+  // full_font has name ids beyond the subsetter's default set (0 through 6),
+  // those are dropped unless retained name ids are configured.
+  ASSERT_EQ(NameIds(full_font),
+            (IntSet{0, 1, 2, 3, 4, 5, 6, 7, 9, 11, 12, 13, 14}));
+
+  Compiler compiler;
+  hb_face_t* face = full_font.reference_face();
+  compiler.SetFace(face);
+  auto s = compiler.SetInitSubset(IntSet{'a', 'd'});
+  ASSERT_TRUE(s.ok()) << s;
+  compiler.AddNonGlyphDataSegment(IntSet{'b', 'c'});
+
+  auto encoding = compiler.Compile();
+  hb_face_destroy(face);
+  ASSERT_TRUE(encoding.ok()) << encoding.status();
+
+  ASSERT_EQ(NameIds(encoding->init_font), (IntSet{0, 1, 2, 3, 4, 5, 6}));
+
+  auto extended = ift::client::Extend(*encoding, IntSet{'b'});
+  ASSERT_TRUE(extended.ok()) << extended.status();
+  ASSERT_EQ(NameIds(*extended), (IntSet{0, 1, 2, 3, 4, 5, 6}));
+}
+
+TEST_F(CompilerTest, Encode_RetainedNameIds) {
+  SubsetterSettings settings;
+  settings.retained_name_ids = {1, 2, 13};
+
+  Compiler compiler;
+  hb_face_t* face = full_font.reference_face();
+  compiler.SetFace(face);
+  compiler.SetSubsetterSettings(settings);
+  auto s = compiler.SetInitSubset(IntSet{'a', 'd'});
+  ASSERT_TRUE(s.ok()) << s;
+  compiler.AddNonGlyphDataSegment(IntSet{'b', 'c'});
+
+  auto encoding = compiler.Compile();
+  hb_face_destroy(face);
+  ASSERT_TRUE(encoding.ok()) << encoding.status();
+
+  ASSERT_EQ(NameIds(encoding->init_font), (IntSet{1, 2, 13}));
+
+  // The retained records must survive extension. Every font in the patch graph
+  // is cut with the same name ids, so patches leave the name table as is.
+  auto extended = ift::client::Extend(*encoding, IntSet{'b'});
+  ASSERT_TRUE(extended.ok()) << extended.status();
+  ASSERT_EQ(NameIds(*extended), (IntSet{1, 2, 13}));
+
+  auto init_face = encoding->init_font.face();
+  auto extended_face = extended->face();
+  constexpr hb_tag_t kName = HB_TAG('n', 'a', 'm', 'e');
+  ASSERT_EQ(FontHelper::TableData(init_face.get(), kName).str(),
+            FontHelper::TableData(extended_face.get(), kName).str());
+}
+
+TEST_F(CompilerTest, Encode_RetainedNameIds_Mixed) {
+  ASSERT_EQ(NameIds(noto_sans_jp), (IntSet{0, 1, 2, 3, 4, 5, 6, 257}));
+
+  SubsetterSettings settings;
+  settings.retained_name_ids = {1, 2, 257};
+
+  Compiler compiler;
+  {
+    hb_face_t* face = noto_sans_jp.reference_face();
+    compiler.SetFace(face);
+    hb_face_destroy(face);
+  }
+  compiler.SetSubsetterSettings(settings);
+
+  auto s = compiler.AddGlyphDataPatch(0, segment_0_gids);
+  s.Update(compiler.AddGlyphDataPatch(1, segment_1_gids));
+  s.Update(compiler.AddGlyphDataPatch(2, segment_2_gids));
+  s.Update(compiler.AddGlyphDataPatchCondition(
+      PatchMap::Entry(segment_2_cps, 2, PatchEncoding::GLYPH_KEYED)));
+
+  IntSet base_subset;
+  base_subset.insert(segment_0_cps.begin(), segment_0_cps.end());
+  base_subset.insert(segment_1_cps.begin(), segment_1_cps.end());
+  s.Update(compiler.SetInitSubset(base_subset));
+  compiler.AddNonGlyphDataSegment(segment_2_cps);
+  ASSERT_TRUE(s.ok()) << s;
+
+  auto encoding = compiler.Compile();
+  ASSERT_TRUE(encoding.ok()) << encoding.status();
+
+  ASSERT_EQ(NameIds(encoding->init_font), (IntSet{1, 2, 257}));
+
+  auto extended = ift::client::Extend(*encoding, IntSet{chunk2_cp});
+  ASSERT_TRUE(extended.ok()) << extended.status();
+  ASSERT_EQ(NameIds(*extended), (IntSet{1, 2, 257}));
 }
 
 TEST_F(CompilerTest, Encode_TwoSubsetsAndOptionalFeature) {

@@ -111,6 +111,67 @@ TEST(AutoConfigFlagsTest, ParseFeatureTagsFlag_InvalidLength) {
             absl::StatusCode::kInvalidArgument);
 }
 
+TEST(AutoConfigFlagsTest, ParseRetainedNameIdsFlag_Empty) {
+  auto result = ParseRetainedNameIdsFlag("");
+  ASSERT_TRUE(result.ok()) << result.status();
+  EXPECT_TRUE(result->empty());
+
+  result = ParseRetainedNameIdsFlag("  ");
+  ASSERT_TRUE(result.ok()) << result.status();
+  EXPECT_TRUE(result->empty());
+}
+
+TEST(AutoConfigFlagsTest, ParseRetainedNameIdsFlag_Replace) {
+  auto result = ParseRetainedNameIdsFlag("1,2,13");
+  ASSERT_TRUE(result.ok()) << result.status();
+  EXPECT_THAT(result->to_vector(), ElementsAre(1, 2, 13));
+
+  result = ParseRetainedNameIdsFlag(" 13, 0 ,65535,");
+  ASSERT_TRUE(result.ok()) << result.status();
+  EXPECT_THAT(result->to_vector(), ElementsAre(0, 13, 65535));
+}
+
+TEST(AutoConfigFlagsTest, ParseRetainedNameIdsFlag_AddToDefault) {
+  auto result = ParseRetainedNameIdsFlag("+13");
+  ASSERT_TRUE(result.ok()) << result.status();
+  EXPECT_THAT(result->to_vector(), ElementsAre(0, 1, 2, 3, 4, 5, 6, 13));
+
+  result = ParseRetainedNameIdsFlag("+13,14,2");
+  ASSERT_TRUE(result.ok()) << result.status();
+  EXPECT_THAT(result->to_vector(), ElementsAre(0, 1, 2, 3, 4, 5, 6, 13, 14));
+}
+
+TEST(AutoConfigFlagsTest, ParseRetainedNameIdsFlag_RemoveFromDefault) {
+  auto result = ParseRetainedNameIdsFlag("-0,5");
+  ASSERT_TRUE(result.ok()) << result.status();
+  EXPECT_THAT(result->to_vector(), ElementsAre(1, 2, 3, 4, 6));
+
+  // Removing a name id that is not in the default set is a no-op.
+  result = ParseRetainedNameIdsFlag("-13");
+  ASSERT_TRUE(result.ok()) << result.status();
+  EXPECT_THAT(result->to_vector(), ElementsAre(0, 1, 2, 3, 4, 5, 6));
+}
+
+TEST(AutoConfigFlagsTest, ParseRetainedNameIdsFlag_Invalid) {
+  for (const char* value :
+       {"abc", "0x10", "1,+13", "1,-2", "1;2", "65536", "-1,-2", "1.5"}) {
+    EXPECT_EQ(ParseRetainedNameIdsFlag(value).status().code(),
+              absl::StatusCode::kInvalidArgument)
+        << value;
+  }
+
+  // A list is required.
+  for (const char* value : {",", "+", "-", "+,"}) {
+    EXPECT_EQ(ParseRetainedNameIdsFlag(value).status().code(),
+              absl::StatusCode::kInvalidArgument)
+        << value;
+  }
+
+  // An empty result can't be expressed: an empty set selects the default.
+  EXPECT_EQ(ParseRetainedNameIdsFlag("-0,1,2,3,4,5,6").status().code(),
+            absl::StatusCode::kInvalidArgument);
+}
+
 TEST(AutoConfigFlagsTest, GenerateAutoSegmenterConfigFromFlags) {
   auto resolver = ift::common::BazelDataFileResolver::CreateForTest();
   ASSERT_TRUE(resolver.ok()) << resolver.status();
@@ -134,6 +195,41 @@ TEST(AutoConfigFlagsTest, GenerateAutoSegmenterConfigFromFlags) {
               UnorderedElementsAre(0x20, 0x41, 0x42, 0x43));
   EXPECT_THAT(config->initial_segment().features().values(),
               UnorderedElementsAre("smcp"));
+  EXPECT_FALSE(config->base_segmentation_plan().has_subsetter_settings());
+}
+
+TEST(AutoConfigFlagsTest,
+     GenerateAutoSegmenterConfigFromFlags_RetainedNameIds) {
+  auto resolver = ift::common::BazelDataFileResolver::CreateForTest();
+  ASSERT_TRUE(resolver.ok()) << resolver.status();
+
+  auto font_data =
+      ift::config::LoadFile("ift/common/testdata/Roboto-Regular.ttf");
+  ASSERT_TRUE(font_data.ok()) << font_data.status();
+  auto face = font_data->face();
+
+  absl::SetFlag(&FLAGS_auto_config_quality, 1);
+  absl::SetFlag(&FLAGS_auto_config_retained_name_ids, "+13");
+
+  auto config = GenerateAutoSegmenterConfigFromFlags(face.get(), **resolver);
+  ASSERT_TRUE(config.ok()) << config.status();
+  EXPECT_THAT(
+      config->base_segmentation_plan().subsetter_settings().retained_name_ids(),
+      ElementsAre(0, 1, 2, 3, 4, 5, 6, 13));
+
+  // The setting is not specific to IFT so it's also used for unicode range.
+  config = GenerateAutoSegmenterConfigFromFlags(face.get(), **resolver,
+                                                ift::config::UNICODE_RANGE);
+  ASSERT_TRUE(config.ok()) << config.status();
+  EXPECT_THAT(
+      config->base_segmentation_plan().subsetter_settings().retained_name_ids(),
+      ElementsAre(0, 1, 2, 3, 4, 5, 6, 13));
+
+  absl::SetFlag(&FLAGS_auto_config_retained_name_ids, "1,foo");
+  config = GenerateAutoSegmenterConfigFromFlags(face.get(), **resolver);
+  EXPECT_EQ(config.status().code(), absl::StatusCode::kInvalidArgument);
+
+  absl::SetFlag(&FLAGS_auto_config_retained_name_ids, "");
 }
 
 }  // namespace

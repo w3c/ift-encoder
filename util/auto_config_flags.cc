@@ -23,6 +23,7 @@
 #include "ift/common/try.h"
 #include "ift/config/auto_segmenter_config.h"
 #include "ift/config/segmenter_config.pb.h"
+#include "ift/encoder/subsetter_settings.h"
 
 ABSL_FLAG(
     int, auto_config_quality, 0,
@@ -55,6 +56,14 @@ ABSL_FLAG(
     "Comma-separated list of Unicode codepoints or ranges (in hex like 0x41 or "
     "U+0041, or decimal, with ranges using - or .. like 0xFE00-0xFE0F) to add "
     "to the initial font in the produced segmenter config.");
+
+ABSL_FLAG(
+    std::string, auto_config_retained_name_ids, "",
+    "Comma-separated list of name ids (e.g. 0,1,2,13) whose name table records "
+    "are retained in the produced font. The list replaces the subsetter's "
+    "default set (name ids 0 through 6). Prefix the list with + to add to the "
+    "default set instead (e.g. +13), or with - to remove from it (e.g. -0,5). "
+    "If empty the default set is retained.");
 
 namespace ift::util {
 
@@ -163,6 +172,67 @@ absl::StatusOr<absl::btree_set<hb_tag_t>> ParseFeatureTagsFlag(
   return result;
 }
 
+absl::StatusOr<ift::common::IntSet> ParseRetainedNameIdsFlag(
+    absl::string_view value) {
+  value = absl::StripAsciiWhitespace(value);
+  if (value.empty()) {
+    return ift::common::IntSet{};
+  }
+
+  char op = '=';
+  if (value.front() == '+' || value.front() == '-') {
+    op = value.front();
+    value.remove_prefix(1);
+  }
+
+  ift::common::IntSet listed;
+  for (absl::string_view token :
+       absl::StrSplit(value, ',', absl::SkipEmpty())) {
+    token = absl::StripAsciiWhitespace(token);
+    if (token.empty()) {
+      continue;
+    }
+
+    uint32_t name_id = 0;
+    bool all_digits = true;
+    for (char c : token) {
+      all_digits = all_digits && absl::ascii_isdigit(c);
+    }
+    if (!all_digits || !absl::SimpleAtoi(token, &name_id)) {
+      return absl::InvalidArgumentError(
+          absl::StrCat("Invalid name id: '", token, "'"));
+    }
+    if (name_id > 0xFFFF) {
+      return absl::InvalidArgumentError(
+          absl::StrCat("Name id out of range (max 65535): ", token));
+    }
+    listed.insert(name_id);
+  }
+
+  if (listed.empty()) {
+    return absl::InvalidArgumentError("No name ids were provided.");
+  }
+
+  ift::common::IntSet result;
+  if (op == '=') {
+    result = listed;
+  } else {
+    result = ift::encoder::SubsetterSettings::DefaultRetainedNameIds();
+    if (op == '+') {
+      result.union_set(listed);
+    } else {
+      result.subtract(listed);
+    }
+  }
+
+  if (result.empty()) {
+    // An empty set selects the default set, so it can't be used to express
+    // retaining nothing.
+    return absl::InvalidArgumentError("At least one name id must be retained.");
+  }
+  return result;
+}
+
 absl::StatusOr<ift::config::SegmenterConfig>
 GenerateAutoSegmenterConfigFromFlags(
     hb_face_t* font, const ift::common::DataFileResolver& resolver,
@@ -189,9 +259,12 @@ GenerateAutoSegmenterConfigFromFlags(
   auto additional_default_features = TRY(ParseFeatureTagsFlag(
       absl::GetFlag(FLAGS_auto_config_additional_default_features)));
 
+  auto retained_name_ids = TRY(ParseRetainedNameIdsFlag(
+      absl::GetFlag(FLAGS_auto_config_retained_name_ids)));
+
   return ift::config::AutoSegmenterConfig::GenerateConfig(
       font, resolver, primary_script, quality_level, target_mode,
-      default_codepoints, additional_default_features);
+      default_codepoints, additional_default_features, retained_name_ids);
 }
 
 }  // namespace ift::util

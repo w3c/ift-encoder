@@ -17,6 +17,7 @@
 #include "ift/common/int_set.h"
 #include "ift/encoder/activation_condition.h"
 #include "ift/encoder/subset_definition.h"
+#include "ift/encoder/subsetter_settings.h"
 #include "ift/encoder/types.h"
 #include "ift/table_keyed_diff.h"
 
@@ -83,6 +84,18 @@ class Compiler {
 
   const std::vector<uint8_t>& override_url_template_prefix() const {
     return override_url_template_prefix_;
+  }
+
+  /*
+   * Configures the font subsetter settings which are applied to the initial
+   * font and everything it can be extended to.
+   */
+  void SetSubsetterSettings(const SubsetterSettings& settings) {
+    subsetter_settings_ = settings;
+  }
+
+  const SubsetterSettings& subsetter_settings() const {
+    return subsetter_settings_;
   }
 
   /*
@@ -429,6 +442,7 @@ class Compiler {
   bool woff2_encode_ = false;
   bool force_mixed_mode_ = false;
   std::vector<uint8_t> override_url_template_prefix_;
+  SubsetterSettings subsetter_settings_;
 
   struct ProcessingContext {
     ProcessingContext(uint32_t next_id)

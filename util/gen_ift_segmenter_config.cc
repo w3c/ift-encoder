@@ -52,6 +52,14 @@ ABSL_FLAG(
     "to the initial font in the produced segmenter config.");
 
 ABSL_FLAG(
+    std::string, retained_name_ids, "",
+    "Comma-separated list of name ids (e.g. 0,1,2,13) whose name table records "
+    "are retained in the produced font. The list replaces the subsetter's "
+    "default set (name ids 0 through 6). Prefix the list with + to add to the "
+    "default set instead (e.g. +13), or with - to remove from it (e.g. -0,5). "
+    "If empty the default set is retained.");
+
+ABSL_FLAG(
     int, verbosity, 0,
     "Log verbosity level from. 0 is least verbose, higher values are more.");
 
@@ -83,9 +91,11 @@ static Status Main(const std::vector<char*> args) {
       TRY(ift::util::ParseCodepointsFlag(absl::GetFlag(FLAGS_default_codepoints)));
   auto additional_default_features = TRY(ift::util::ParseFeatureTagsFlag(
       absl::GetFlag(FLAGS_additional_default_features)));
+  auto retained_name_ids = TRY(ift::util::ParseRetainedNameIdsFlag(
+      absl::GetFlag(FLAGS_retained_name_ids)));
   auto config = TRY(AutoSegmenterConfig::GenerateConfig(
       font.get(), *resolver, primary_script, quality_level, target_mode,
-      default_codepoints, additional_default_features));
+      default_codepoints, additional_default_features, retained_name_ids));
 
   std::string output;
   if (!google::protobuf::TextFormat::PrintToString(config, &output)) {
@@ -104,7 +114,8 @@ int main(int argc, char** argv) {
       "Usage: gen_ift_segmenter_config --font=\"myfont.ttf\" [--quality=n] "
       "[--primary_script=Script_foo] [--unicode_range] "
       "[--additional_default_features=tag1,tag2] "
-      "[--default_codepoints=cp1,cp2-cp3]\n");
+      "[--default_codepoints=cp1,cp2-cp3] "
+      "[--retained_name_ids=id1,id2]\n");
   absl::SetStderrThreshold(absl::LogSeverityAtLeast::kInfo);
   absl::SetGlobalVLogLevel(absl::GetFlag(FLAGS_verbosity));
   auto args = absl::ParseCommandLine(argc, argv);

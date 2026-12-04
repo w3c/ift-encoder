@@ -40,13 +40,20 @@ class AutoSegmenterConfig {
   // additional_default_features: optional set of layout feature tags to place
   //                              into the initial font
   //                              (initial_segment.features).
+  //
+  // retained_name_ids: optional set of name ids whose name table records are
+  //                    retained in the produced font
+  //                    (base_segmentation_plan.subsetter_settings
+  //                    .retained_name_ids). If empty the subsetter's default
+  //                    set is retained.
   static absl::StatusOr<SegmenterConfig> GenerateConfig(
       hb_face_t* face, const ift::common::DataFileResolver& resolver,
       std::optional<std::string> primary_script = std::nullopt,
       std::optional<int> quality_level = std::nullopt,
       TargetMode target_mode = IFT,
       const ift::common::CodepointSet& default_codepoints = {},
-      const absl::btree_set<hb_tag_t>& additional_default_features = {});
+      const absl::btree_set<hb_tag_t>& additional_default_features = {},
+      const ift::common::IntSet& retained_name_ids = {});
 
   // Returns the base script for a given language.
   // For example, "Language_fr" -> "Script_latin".

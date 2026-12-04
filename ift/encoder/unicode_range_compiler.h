@@ -14,6 +14,7 @@
 #include "ift/common/font_data.h"
 #include "ift/common/int_set.h"
 #include "ift/encoder/subset_definition.h"
+#include "ift/encoder/subsetter_settings.h"
 #include "ift/encoder/types.h"
 
 namespace ift::encoder {
@@ -45,6 +46,14 @@ class UnicodeRangeCompiler {
     font_family_ = std::string(font_family);
   }
 
+  // Configures the font subsetter settings which are applied to every subset.
+  void SetSubsetterSettings(const SubsetterSettings& settings) {
+    subsetter_settings_ = settings;
+  }
+  const SubsetterSettings& subsetter_settings() const {
+    return subsetter_settings_;
+  }
+
   absl::Status SetInitSubsetFromDef(const SubsetDefinition& init_subset);
   absl::Status AddGlyphDataPatch(uint32_t patch_id,
                                  const ift::common::IntSet& gids);
@@ -69,6 +78,7 @@ class UnicodeRangeCompiler {
   std::string font_family_;
   bool woff2_encode_ = true;
   uint32_t brotli_quality_ = 11;
+  SubsetterSettings subsetter_settings_;
 };
 
 }  // namespace ift::encoder

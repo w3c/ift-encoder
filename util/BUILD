@@ -183,6 +183,7 @@ cc_library(
         "//ift/common:try",
         "//ift/config:auto_segmenter_config",
         "//ift/config:segmenter_config_cc_proto",
+        "//ift/encoder:common",
         "@abseil-cpp//absl/container:btree",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/status",

@@ -203,11 +203,13 @@ cc_library(
     name = "common",
     srcs = [
         "subset_definition.cc",
+        "subsetter_settings.cc",
     ],
     hdrs = [
         "segment.h",
         "segment_list.h",
         "subset_definition.h",
+        "subsetter_settings.h",
         "types.h",
     ],
     visibility = [
@@ -287,6 +289,7 @@ cc_test(
         "@abseil-cpp//absl/types:span",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
+        "@harfbuzz",
     ],
 )
 
@@ -365,6 +368,25 @@ cc_test(
         "//ift/common",
         "//ift/common:test_font_loader",
         "//ift/proto",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+        "@harfbuzz",
+    ],
+)
+
+cc_test(
+    name = "subsetter_settings_test",
+    size = "small",
+    srcs = [
+        "subsetter_settings_test.cc",
+    ],
+    data = [
+        "//ift/common:testdata",
+    ],
+    deps = [
+        ":common",
+        "//ift/common",
+        "//ift/common:test_font_loader",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
         "@harfbuzz",
