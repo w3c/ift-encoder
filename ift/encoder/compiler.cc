@@ -775,6 +775,7 @@ StatusOr<hb_subset_plan_t*> Compiler::CreateSubsetPlan(
   }
 
   def.ConfigureInput(input, font);
+  subsetter_settings_.ConfigureInput(input);
   SetMixedModeSubsettingFlagsIfNeeded(context, input);
 
   hb_subset_plan_t* plan = hb_subset_plan_create_or_fail(font, input);

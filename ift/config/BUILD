@@ -192,7 +192,9 @@ cc_test(
     deps = [
         ":config_compiler",
         ":segmentation_plan_cc_proto",
+        "//ift/common",
         "//ift/encoder",
+        "@abseil-cpp//absl/status",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],

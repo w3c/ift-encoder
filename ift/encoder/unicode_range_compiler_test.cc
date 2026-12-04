@@ -4,6 +4,7 @@
 
 #include "absl/status/status.h"
 #include "gtest/gtest.h"
+#include "hb-ot.h"
 #include "hb.h"
 #include "ift/common/bazel_data_file_resolver.h"
 #include "ift/common/font_data.h"
@@ -20,6 +21,7 @@ using ift::common::CodepointSet;
 using ift::common::FontData;
 using ift::common::FontHelper;
 using ift::common::hb_face_unique_ptr;
+using ift::common::IntSet;
 using ift::common::Woff2;
 using ift::config::ConfigCompiler;
 using ift::config::DEP_GRAPH_ONLY;
@@ -39,6 +41,16 @@ class UnicodeRangeCompilerTest : public ::testing::Test {
         loader->LoadFace("ift/common/testdata/NotoSansJP-Regular.subset.ttf")
             .value();
     resolver = *BazelDataFileResolver::CreateForTest();
+  }
+
+  static IntSet NameIds(hb_face_t* face) {
+    IntSet name_ids;
+    unsigned count = 0;
+    const hb_ot_name_entry_t* entries = hb_ot_name_list_names(face, &count);
+    for (unsigned i = 0; i < count; i++) {
+      name_ids.insert(entries[i].name_id);
+    }
+    return name_ids;
   }
 
   hb_face_unique_ptr roboto;
@@ -150,6 +162,51 @@ TEST_F(UnicodeRangeCompilerTest, FontFamilyOverrideAndUncompressedOutput) {
   hb_face_unique_ptr face_0 = encoding->subsets.at("myfont.0.ttf").face();
   EXPECT_EQ(FontHelper::ToCodepointsSet(face_0.get()),
             (CodepointSet{'a', 'b'}));
+}
+
+TEST_F(UnicodeRangeCompilerTest, RetainedNameIds) {
+  ClosureGlyphSegmenter segmenter(1, 1, DEP_GRAPH_ONLY, resolver,
+                                  ift::config::UNICODE_RANGE);
+  auto segmentation = segmenter.CodepointToGlyphSegments(
+      roboto.get(), {'a'}, {{'f'}, {'b', 'c', 'd'}});
+  ASSERT_TRUE(segmentation.ok()) << segmentation.status();
+
+  SegmentationPlan plan = segmentation->ToSegmentationPlanProto();
+
+  // By default the subsetter's default set of name ids is retained.
+  {
+    UnicodeRangeCompiler compiler;
+    compiler.SetFace(roboto.get());
+    compiler.SetWoff2Encode(false);
+    ASSERT_TRUE(ConfigCompiler::Configure(plan, compiler).ok());
+
+    auto encoding = compiler.Compile();
+    ASSERT_TRUE(encoding.ok()) << encoding.status();
+    ASSERT_EQ(encoding->subsets.size(), 2u);
+    for (const auto& [name, data] : encoding->subsets) {
+      hb_face_unique_ptr face = data.face();
+      EXPECT_EQ(NameIds(face.get()), (IntSet{0, 1, 2, 3, 4, 5, 6})) << name;
+    }
+  }
+
+  // Otherwise the configured set is retained in every subset.
+  for (uint32_t name_id : {1, 2, 13}) {
+    plan.mutable_subsetter_settings()->add_retained_name_ids(name_id);
+  }
+  {
+    UnicodeRangeCompiler compiler;
+    compiler.SetFace(roboto.get());
+    compiler.SetWoff2Encode(false);
+    ASSERT_TRUE(ConfigCompiler::Configure(plan, compiler).ok());
+
+    auto encoding = compiler.Compile();
+    ASSERT_TRUE(encoding.ok()) << encoding.status();
+    ASSERT_EQ(encoding->subsets.size(), 2u);
+    for (const auto& [name, data] : encoding->subsets) {
+      hb_face_unique_ptr face = data.face();
+      EXPECT_EQ(NameIds(face.get()), (IntSet{1, 2, 13})) << name;
+    }
+  }
 }
 
 TEST_F(UnicodeRangeCompilerTest, RejectsInvalidPlan) {

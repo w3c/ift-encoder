@@ -43,6 +43,12 @@ When utilizing auto config there are optional flags which can be used to adjust 
   (in hex with `0x` or `U+` prefix, or decimal, with `-` or `..` for ranges, e.g. `0x20,0x41-0x5A,U+FE00..U+FE0F`)
   which are added to the initial font (`initial_segment.codepoints`) in the produced segmenter config.
 
+* `--auto_config_retained_name_ids`: Takes a comma-separated list of name ids (e.g. `0,1,2,13`) whose `name`
+  table records are retained in the produced font (`subsetter_settings.retained_name_ids` in the segmentation
+  plan). By default only name ids 0 through 6 are retained and all other records, such as the license
+  description (name id 13), are dropped. The list replaces that default set. Prefix the list with `+` to add to
+  the default set instead (e.g. `+13`), or with `-` to remove from it (e.g. `-0,5`).
+
 Example command line with optional flags:
 
 ```bash
@@ -94,8 +100,9 @@ There are two main options for generating a segmenter config:
    This analyzes the input font and tries to pick appropriate config values automatically. As discussed in
    the previous "Producing IFT Encoded Fonts" section there is a configurable quality level. Additional flags
    including `--primary_script`, `--additional_default_features`, and `--default_codepoints` can also be
-   provided to control the initial font segment and script prioritization. If needed the auto generated config
-   can be hand tweaked after generation.
+   provided to control the initial font segment and script prioritization, and `--retained_name_ids` to control
+   which `name` table records are retained. If needed the auto generated config can be hand tweaked after
+   generation.
 
 ### Step 2: Generating Segmentation Plan
 

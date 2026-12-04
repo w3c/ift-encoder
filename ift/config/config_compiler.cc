@@ -17,6 +17,7 @@
 #include "ift/encoder/activation_condition.h"
 #include "ift/encoder/compiler.h"
 #include "ift/encoder/subset_definition.h"
+#include "ift/encoder/subsetter_settings.h"
 #include "ift/encoder/unicode_range_compiler.h"
 
 using absl::flat_hash_map;
@@ -42,6 +43,22 @@ static StatusOr<design_space_t> ToDesignSpace(const DesignSpace& proto) {
     result[FontHelper::ToTag(tag_str)] = range;
   }
   return result;
+}
+
+// Note: the plan's SubsetterSettings message and the compiler's
+// SubsetterSettings struct share a name, so the latter is always qualified.
+static StatusOr<ift::encoder::SubsetterSettings> ParseSubsetterSettings(
+    const SegmentationPlan& plan) {
+  ift::encoder::SubsetterSettings settings;
+  for (uint32_t name_id : plan.subsetter_settings().retained_name_ids()) {
+    if (name_id > 0xFFFF) {
+      return absl::InvalidArgumentError(
+          StrCat("Retained name id, ", name_id,
+                 ", is out of range. Name ids must be at most 65535."));
+    }
+    settings.retained_name_ids.insert(name_id);
+  }
+  return settings;
 }
 
 static ActivationCondition FromProto(
@@ -180,6 +197,8 @@ Status ConfigCompiler::Configure(const SegmentationPlan& plan,
     }
   }
 
+  compiler.SetSubsetterSettings(TRY(ParseSubsetterSettings(plan)));
+
   return absl::OkStatus();
 }
 
@@ -216,6 +235,8 @@ Status ConfigCompiler::Configure(const SegmentationPlan& plan,
 
   SubsetDefinition init_subset = TRY(ParseInitSubset(plan, segments));
   TRYV(compiler.SetInitSubsetFromDef(init_subset));
+
+  compiler.SetSubsetterSettings(TRY(ParseSubsetterSettings(plan)));
 
   return absl::OkStatus();
 }

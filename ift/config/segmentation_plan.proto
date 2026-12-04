@@ -151,7 +151,26 @@ message SegmentationPlan {
   // These settings are for advanced usage and typically shouldn't need to be configured.
   AdvancedSettings advanced_settings = 17;
 
-  // next = 18
+  // Controls how the font subsetter is configured when cutting the initial font and its extensions.
+  SubsetterSettings subsetter_settings = 18;
+
+  // next = 19
+}
+
+// Settings for the font subsetter (harfbuzz) which is used to cut the initial font and the fonts
+// that table keyed patches extend it to. These apply equally to the initial font and all extensions.
+message SubsetterSettings {
+  // The name ids (https://learn.microsoft.com/en-us/typography/opentype/spec/name#name-ids) of the
+  // name table records which are retained in the generated font.
+  //
+  // If empty the subsetter's default set of name ids is retained (name ids 0 through 6). Otherwise
+  // this list replaces the default set, so any default name ids which are still wanted need to be
+  // listed too. For example to additionally retain the license description use [0, 1, 2, 3, 4, 5, 6, 13].
+  //
+  // Each value must be in the range 0 to 65535.
+  //
+  // Note: this only selects name ids. Which languages and platforms are retained is not affected.
+  repeated uint32 retained_name_ids = 1;
 }
 
 message AdvancedSettings {

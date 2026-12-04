@@ -1273,7 +1273,8 @@ StatusOr<SegmenterConfig> AutoSegmenterConfig::GenerateConfig(
     std::optional<std::string> primary_script,
     std::optional<int> quality_level, TargetMode target_mode,
     const ift::common::CodepointSet& default_codepoints,
-    const absl::btree_set<hb_tag_t>& additional_default_features) {
+    const absl::btree_set<hb_tag_t>& additional_default_features,
+    const ift::common::IntSet& retained_name_ids) {
   SegmenterConfig config;
   for (hb_codepoint_t cp : default_codepoints) {
     config.mutable_initial_segment()->mutable_codepoints()->add_values(cp);
@@ -1291,6 +1292,14 @@ StatusOr<SegmenterConfig> AutoSegmenterConfig::GenerateConfig(
     auto* base_plan = config.mutable_base_segmentation_plan();
     base_plan->set_jump_ahead(2);
     base_plan->set_use_prefetch_lists(true);
+  }
+
+  if (!retained_name_ids.empty()) {
+    auto* subsetter_settings =
+        config.mutable_base_segmentation_plan()->mutable_subsetter_settings();
+    for (uint32_t name_id : retained_name_ids) {
+      subsetter_settings->add_retained_name_ids(name_id);
+    }
   }
 
   // Collect codepoints
