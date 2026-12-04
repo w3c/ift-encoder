@@ -792,6 +792,7 @@ StatusOr<GlyphSegmentation> ClosureGlyphSegmenter::CodepointToGlyphSegments(
     auto maybe_modified = TRY(merger.TryNextMerge());
 
     if (!maybe_modified.has_value()) {
+      merger.MergingDone();
       merger_index++;
 
       if (merger_index < mergers.size()) {

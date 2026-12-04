@@ -11,17 +11,17 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "ift/common/int_set.h"
+#include "ift/common/lru_cache.h"
 #include "ift/encoder/segment_list.h"
 #include "ift/encoder/subset_definition.h"
 #include "ift/freq/bigram_probability_calculator.h"
-#include "ift/freq/lru_cache.h"
 #include "ift/freq/probability_bound.h"
 #include "ift/freq/probability_calculator.h"
 #include "ift/freq/unicode_frequencies.h"
 
 namespace ift::freq {
 
-constexpr size_t UNIGRAM_PROBABILITY_CACHE_SIZE = 300000;
+constexpr size_t UNIGRAM_PROBABILITY_CACHE_SIZE = 25000;
 
 // The UnigramProbabilityCalculator calculates segment probabilites of occurence
 // using unigram's (ie. one probability per codepoint). Because no additional
@@ -50,6 +50,10 @@ class UnigramProbabilityCalculator : public ProbabilityCalculator {
   ProbabilityBound ComputeConjunctiveProbability(
       const std::vector<ProbabilityBound>& bounds) const override;
 
+  void ClearCache() const override { cache_.clear(); }
+
+  size_t CacheSize() const { return cache_.size(); }
+
   std::shared_ptr<BigramProbabilityCalculator> ToBigramCalculator() && {
     return std::make_shared<BigramProbabilityCalculator>(
         std::move(frequencies_));
@@ -63,7 +67,9 @@ class UnigramProbabilityCalculator : public ProbabilityCalculator {
 
  private:
   UnicodeFrequencies frequencies_;
-  mutable LruCache<ift::common::CodepointSet, std::optional<double>> cache_;
+  mutable ift::common::LruCache<ift::common::CodepointSet,
+                                std::optional<double>>
+      cache_;
 };
 
 }  // namespace ift::freq

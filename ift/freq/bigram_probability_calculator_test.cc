@@ -986,4 +986,41 @@ TEST(BigramProbabilityCalculatorTest,
   }
 }
 
+TEST(BigramProbabilityCalculatorTest, ClearCache) {
+  UnicodeFrequencies frequencies{
+      {{'a', 'a'}, 10},
+      {{'b', 'b'}, 20},
+      {{'c', 'c'}, 5},
+      {{'z', 'z'}, 100},
+      {{'a', 'b'}, 4},
+      {{'a', 'c'}, 2},
+  };
+  auto calc =
+      std::make_shared<BigramProbabilityCalculator>(std::move(frequencies));
+  EXPECT_EQ(calc->CacheSize(), 0);
+
+  auto segments = SegmentList::Create({Segment{{'a'}}, Segment{{'b'}}, Segment{{'c'}}});
+  auto seg_calc = *ProbabilityCalculator::BindToSegments(calc, segments);
+
+  ProbabilityBound merged =
+      seg_calc->ComputeMergedProbability(SegmentSet{0, 1});
+  ProbabilityBound subset =
+      calc->ComputeProbability(SubsetDefinition{'a', 'c'});
+  EXPECT_GT(calc->CacheSize(), 0);
+
+  calc->ClearCache();
+  EXPECT_EQ(calc->CacheSize(), 0);
+
+  // Recomputing after clearing produces identical results and repopulates cache.
+  ProbabilityBound merged_after =
+      seg_calc->ComputeMergedProbability(SegmentSet{0, 1});
+  ProbabilityBound subset_after =
+      calc->ComputeProbability(SubsetDefinition{'a', 'c'});
+  EXPECT_DOUBLE_EQ(merged_after.Min(), merged.Min());
+  EXPECT_DOUBLE_EQ(merged_after.Max(), merged.Max());
+  EXPECT_DOUBLE_EQ(subset_after.Min(), subset.Min());
+  EXPECT_DOUBLE_EQ(subset_after.Max(), subset.Max());
+  EXPECT_GT(calc->CacheSize(), 0);
+}
+
 }  // namespace ift::freq

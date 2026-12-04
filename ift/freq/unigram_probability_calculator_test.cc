@@ -157,4 +157,25 @@ TEST(UnigramProbabilityCalculatorTest, BindToSegmentsValidationAndLifetime) {
                    1.0 - (1.0 - p1) * (1.0 - p2));
 }
 
+TEST(UnigramProbabilityCalculatorTest, ClearCache) {
+  UnicodeFrequenciesBuilder builder;
+  builder.Add(1, 1, 10);
+  builder.Add(2, 2, 20);
+  builder.Add(3, 3, 5);
+
+  UnigramProbabilityCalculator calculator(builder.Build());
+  EXPECT_EQ(calculator.CacheSize(), 0);
+
+  ProbabilityBound b1 = calculator.ComputeProbability(SubsetDefinition{1, 3});
+  EXPECT_GT(calculator.CacheSize(), 0);
+
+  calculator.ClearCache();
+  EXPECT_EQ(calculator.CacheSize(), 0);
+
+  ProbabilityBound b2 = calculator.ComputeProbability(SubsetDefinition{1, 3});
+  EXPECT_DOUBLE_EQ(b2.Min(), b1.Min());
+  EXPECT_DOUBLE_EQ(b2.Max(), b1.Max());
+  EXPECT_GT(calculator.CacheSize(), 0);
+}
+
 }  // namespace ift::freq

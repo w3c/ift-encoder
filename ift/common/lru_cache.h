@@ -1,7 +1,10 @@
-#ifndef IFT_FREQ_LRU_CACHE_H_
-#define IFT_FREQ_LRU_CACHE_H_
+#ifndef IFT_COMMON_LRU_CACHE_H_
+#define IFT_COMMON_LRU_CACHE_H_
 
+#include <cstddef>
+#include <cstdint>
 #include <list>
+#include <string>
 #include <utility>
 
 #include "absl/container/flat_hash_map.h"
@@ -9,7 +12,7 @@
 #include "absl/log/log.h"
 #include "absl/strings/string_view.h"
 
-namespace ift::freq {
+namespace ift::common {
 
 // A simple LRU cache from Key to Value.
 template <typename Key, typename Value>
@@ -24,21 +27,54 @@ class LruCache {
   LruCache(LruCache&&) = default;
   LruCache& operator=(LruCache&&) = default;
 
+  // Looks up the key in the cache. On hit, moves the accessed item to the front
+  // of the LRU list and returns a pointer to the cached value. On miss, returns
+  // nullptr without inserting.
+  Value* Find(const Key& key) {
+    if (total_count_++ % 500000 == 0) {
+      log_stats();
+    }
+    auto it = map_.find(&key);
+    if (it == map_.end()) {
+      return nullptr;
+    }
+    hit_count_++;
+    const auto& key_it = it->second;
+    list_.splice(list_.begin(), list_, key_it);
+    return &key_it->second;
+  }
+
+  // Inserts or updates the value for key and moves it to the front of the LRU
+  // list, evicting the least-recently-used entry if the cache is at capacity.
+  void Put(const Key& key, Value value) {
+    if (max_size_ == 0) {
+      return;
+    }
+    auto it = map_.find(&key);
+    if (it != map_.end()) {
+      const auto& key_it = it->second;
+      key_it->second = std::move(value);
+      list_.splice(list_.begin(), list_, key_it);
+      return;
+    }
+    if (list_.size() >= max_size_) {
+      const Key& last_key = list_.back().first;
+      map_.erase(&last_key);
+      list_.pop_back();
+      eviction_count_++;
+    }
+    list_.emplace_front(key, std::move(value));
+    map_[&list_.front().first] = list_.begin();
+  }
+
   // Lookups up the key in the cache and returns a reference to the existing
   // value entry, or inserts a new default value and returns reference if one
   // doesn't exist yet.
   //
   // Moves the accessed/inserted item to the front of the LRU list.
   Value& operator[](const Key& key) {
-    if (total_count_++ % 500000 == 0) {
-      log_stats();
-    }
-    auto it = map_.find(&key);
-    if (it != map_.end()) {
-      hit_count_++;
-      const auto& key_it = it->second;
-      list_.splice(list_.begin(), list_, key_it);
-      return key_it->second;
+    if (Value* existing = Find(key); existing != nullptr) {
+      return *existing;
     }
 
     if (list_.size() >= max_size_) {
@@ -88,6 +124,6 @@ class LruCache {
   uint64_t eviction_count_ = 0;
 };
 
-}  // namespace ift::freq
+}  // namespace ift::common
 
-#endif  // IFT_FREQ_LRU_CACHE_H_
+#endif  // IFT_COMMON_LRU_CACHE_H_

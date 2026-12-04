@@ -12,16 +12,16 @@
 #include "absl/strings/string_view.h"
 #include "hb.h"
 #include "ift/common/int_set.h"
+#include "ift/common/lru_cache.h"
 #include "ift/encoder/segment_list.h"
 #include "ift/encoder/subset_definition.h"
-#include "ift/freq/lru_cache.h"
 #include "ift/freq/probability_bound.h"
 #include "ift/freq/probability_calculator.h"
 #include "ift/freq/unicode_frequencies.h"
 
 namespace ift::freq {
 
-constexpr size_t BIGRAM_PROBABILITY_CACHE_SIZE = 300000;
+constexpr size_t BIGRAM_PROBABILITY_CACHE_SIZE = 25000;
 
 class BigramSegmentProbabilityCalculator;
 
@@ -53,6 +53,10 @@ class BigramProbabilityCalculator : public ProbabilityCalculator {
 
   ProbabilityBound ComputeConjunctiveProbability(
       const std::vector<ProbabilityBound>& bounds) const override;
+
+  void ClearCache() const override { cache_.clear(); }
+
+  size_t CacheSize() const { return cache_.size(); }
 
  protected:
   absl::StatusOr<std::unique_ptr<SegmentProbabilityCalculator>>
@@ -87,7 +91,8 @@ class BigramProbabilityCalculator : public ProbabilityCalculator {
       const ift::encoder::SubsetDefinition& definition) const;
 
   UnicodeFrequencies frequencies_;
-  mutable LruCache<ift::common::CodepointSet, std::optional<ProbabilityBound>>
+  mutable ift::common::LruCache<ift::common::CodepointSet,
+                                std::optional<ProbabilityBound>>
       cache_;
 };
 
