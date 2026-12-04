@@ -206,6 +206,16 @@ class Merger {
 
   void InvalidateExclusivePatchSizes() { exclusive_sizes_dirty_ = true; }
 
+  // Signals merging for this group is done allowing the merger to clean
+  // up caches and other data that is no longer needed.
+  void MergingDone() {
+    for (const auto& profile : strategy_.ProbabilityProfiles()) {
+      if (profile.calculator) {
+        profile.calculator->ClearCache();
+      }
+    }
+  }
+
   // Computes the aggregate probability of condition being activated.
   absl::StatusOr<double> AggregateProbability(
       const ActivationCondition& condition) const;

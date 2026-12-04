@@ -64,6 +64,9 @@ class ProbabilityCalculator {
   virtual ProbabilityBound ComputeConjunctiveProbability(
       const std::vector<ProbabilityBound>& bounds) const = 0;
 
+  // Clears any internal lookup caches held by this calculator.
+  virtual void ClearCache() const {}
+
   // Returns a calculator bound to `calculator` and `segments`, holding shared
   // ownership of both.
   static absl::StatusOr<std::unique_ptr<SegmentProbabilityCalculator>>

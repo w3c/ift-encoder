@@ -21,7 +21,7 @@
 
 namespace ift::freq {
 
-constexpr size_t UNIGRAM_PROBABILITY_CACHE_SIZE = 300000;
+constexpr size_t UNIGRAM_PROBABILITY_CACHE_SIZE = 25000;
 
 // The UnigramProbabilityCalculator calculates segment probabilites of occurence
 // using unigram's (ie. one probability per codepoint). Because no additional
@@ -49,6 +49,10 @@ class UnigramProbabilityCalculator : public ProbabilityCalculator {
 
   ProbabilityBound ComputeConjunctiveProbability(
       const std::vector<ProbabilityBound>& bounds) const override;
+
+  void ClearCache() const override { cache_.clear(); }
+
+  size_t CacheSize() const { return cache_.size(); }
 
   std::shared_ptr<BigramProbabilityCalculator> ToBigramCalculator() && {
     return std::make_shared<BigramProbabilityCalculator>(
