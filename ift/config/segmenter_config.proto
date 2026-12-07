@@ -423,4 +423,8 @@ message HeuristicConfiguration {
   // Segments will be merged to try and get patch sizes between this min and max.
   uint32 min_patch_size = 1 [default = 0];
   uint32 max_patch_size = 2 [default = 4294967295];
+
+  // The minimum number of codepoints in each segment in the final segmentation
+  // (subject to max_patch_size).
+  uint32 min_group_size = 3 [default = 1];
 }

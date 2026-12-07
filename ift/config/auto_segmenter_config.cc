@@ -922,6 +922,7 @@ static void ApplyQualityLevelTo(Quality quality,
                                 HeuristicConfiguration& config) {
   config.set_min_patch_size(kHeuristicMinPatchSize);
   config.set_max_patch_size(kHeuristicMaxPatchSize);
+  config.set_min_group_size(kMinimumGroupSize);
 }
 
 static void ApplyQualityLevelTo(Quality quality, CostConfiguration& config) {

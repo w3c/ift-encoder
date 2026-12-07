@@ -915,19 +915,34 @@ StatusOr<std::optional<InvalidationSet>> Merger::MergeSegmentWithHeuristic(
     uint32_t base_segment_index) {
   auto base_segment_glyphs =
       context_->glyph_groupings.ExclusiveGlyphs(base_segment_index);
-  if (base_segment_glyphs.empty() ||
-      !TRY(CandidateMerge::IsPatchTooSmall(*this, base_segment_index,
-                                           base_segment_glyphs))) {
-    // Patch is big enough, no merge is needed.
+  if (base_segment_glyphs.empty()) {
     return std::nullopt;
   }
 
-  const auto& base_segment = context_->SegmentationInfo().Segments().at(base_segment_index);
-  if (base_segment.Definition().codepoints.empty() && !base_segment.Definition().feature_tags.empty()) {
-    // Don't heuristic merge feature only segments, these can sometimes have exclusive glyphs
-    // but since they have significant interactions outside of their exclusive glyphs it
-    // typically has poor outcomes to try and merge these without cost analysis.
+  const auto& base_segment =
+      context_->SegmentationInfo().Segments().at(base_segment_index);
+  if (base_segment.Definition().codepoints.empty() &&
+      !base_segment.Definition().feature_tags.empty()) {
+    // Don't heuristic merge feature only segments, these can sometimes have
+    // exclusive glyphs but since they have significant interactions outside of
+    // their exclusive glyphs it typically has poor outcomes to try and merge
+    // these without cost analysis.
     return std::nullopt;
+  }
+
+  bool meets_min_group_size =
+      base_segment.MeetsMinimumGroupSize(strategy_.MinimumGroupSize());
+  if (meets_min_group_size &&
+      !TRY(CandidateMerge::IsPatchTooSmall(*this, base_segment_index,
+                                           base_segment_glyphs))) {
+    // Patch is big enough and meets minimum group size, no merge is needed.
+    return std::nullopt;
+  }
+  if (!meets_min_group_size) {
+    VLOG(0) << "Segment " << base_segment_index
+            << " is below minimum group size ("
+            << base_segment.Definition().codepoints.size() << " < "
+            << strategy_.MinimumGroupSize() << "). Merging...";
   }
 
   std::optional<InvalidationSet> modified = std::nullopt;
@@ -971,9 +986,12 @@ bool Merger::CanMergeAsBaseSegment(segment_index_t base_segment_index,
 
 Merger::InertProbe Merger::CollectInertProbe(
     segment_index_t base_segment_index, const SegmentSet& accepted_batch,
-    const GlyphSet& accepted_glyphs, SegmentSet::const_iterator start_it,
-    size_t max_to_add) const {
-  InertProbe probe{accepted_batch, accepted_glyphs, start_it, 0, false};
+    const GlyphSet& accepted_glyphs,
+    const ift::common::CodepointSet& accepted_codepoints,
+    SegmentSet::const_iterator start_it, size_t max_to_add) const {
+  const auto& segments = context_->SegmentationInfo().Segments();
+  InertProbe probe{accepted_batch, accepted_glyphs, accepted_codepoints,
+                   start_it,       0,               false};
   while (probe.next_it != candidate_segments_.end() &&
          probe.added_count < max_to_add) {
     segment_index_t candidate = *probe.next_it;
@@ -988,6 +1006,7 @@ Merger::InertProbe Merger::CollectInertProbe(
     probe.batch.insert(candidate);
     probe.glyphs.union_set(
         context_->glyph_groupings.ExclusiveGlyphs(candidate));
+    probe.codepoints.union_set(segments.at(candidate).Definition().codepoints);
     probe.added_count++;
     probe.next_it++;
   }
@@ -999,9 +1018,17 @@ StatusOr<SegmentSet> Merger::FindInertBatchToMerge(
     uint32_t base_patch_size, SegmentSet::const_iterator& next_segment_it) {
   uint32_t min_patch_size = strategy_.PatchSizeMinBytes();
   uint32_t max_patch_size = strategy_.PatchSizeMaxBytes();
+  uint32_t min_group_size = strategy_.MinimumGroupSize();
+  const auto& base_segment =
+      context_->SegmentationInfo().Segments().at(base_segment_index);
+  bool check_min_group_size = min_group_size > 1 &&
+                              base_segment.Definition().feature_tags.empty() &&
+                              base_segment.Definition().design_space.empty();
 
   SegmentSet accepted_batch;
   GlyphSet accepted_glyphs = base_glyphs;
+  ift::common::CodepointSet accepted_codepoints =
+      base_segment.Definition().codepoints;
   uint32_t accepted_size = base_patch_size;
   size_t step = 1;
   bool searching_boundary = false;
@@ -1013,18 +1040,26 @@ StatusOr<SegmentSet> Merger::FindInertBatchToMerge(
     }
 
     InertProbe probe = CollectInertProbe(base_segment_index, accepted_batch,
-                                         accepted_glyphs, next_segment_it, step);
+                                         accepted_glyphs, accepted_codepoints,
+                                         next_segment_it, step);
     if (probe.added_count == 0) {
       next_segment_it = probe.next_it;
       break;
     }
 
     uint32_t trial_size =
-        TRY(context_->patch_size_cache->GetPatchSize(probe.glyphs));
-    if (trial_size < min_patch_size && trial_size <= max_patch_size) {
-      // Still below min_patch_size: commit this probe and keep growing.
+        (min_patch_size == 0 && max_patch_size == UINT32_MAX)
+            ? 0
+            : TRY(context_->patch_size_cache->GetPatchSize(probe.glyphs));
+    bool below_min_target =
+        trial_size < min_patch_size ||
+        (check_min_group_size && probe.codepoints.size() < min_group_size);
+    if (below_min_target && trial_size <= max_patch_size) {
+      // Still below min_patch_size or min_group_size: commit this probe and
+      // keep growing.
       accepted_batch = std::move(probe.batch);
       accepted_glyphs = std::move(probe.glyphs);
+      accepted_codepoints = std::move(probe.codepoints);
       accepted_size = trial_size;
       next_segment_it = probe.next_it;
       if (probe.hit_non_inert || next_segment_it == candidate_segments_.end()) {
@@ -1032,13 +1067,14 @@ StatusOr<SegmentSet> Merger::FindInertBatchToMerge(
       }
       step = searching_boundary ? std::max<size_t>(1, step / 2) : step * 2;
     } else if (probe.added_count > 1) {
-      // Crossed min_patch_size (or max_patch_size) within a multi-segment
-      // probe: binary-search with a smaller step from the same position.
+      // Crossed min_patch_size / min_group_size (or max_patch_size) within a
+      // multi-segment probe: binary-search with a smaller step from the same
+      // position.
       searching_boundary = true;
       step = probe.added_count / 2;
     } else if (trial_size <= max_patch_size) {
-      // Single segment reached [min_patch_size, max_patch_size]: commit and
-      // finish.
+      // Single segment reached both min_patch_size and min_group_size within
+      // max_patch_size: commit and finish.
       accepted_batch = std::move(probe.batch);
       next_segment_it = probe.next_it;
       break;

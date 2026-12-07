@@ -39,8 +39,20 @@ TEST(MergeStrategyTest, HeuristicStrategy) {
   EXPECT_FALSE(strategy.UseCosts());
   EXPECT_EQ(strategy.PatchSizeMinBytes(), 100);
   EXPECT_EQ(strategy.PatchSizeMaxBytes(), 500);
+  EXPECT_EQ(strategy.MinimumGroupSize(), 1);
   EXPECT_TRUE(strategy.ProbabilityProfiles().empty());
   EXPECT_FALSE(strategy.HasInitFontMerge());
+
+  MergeStrategy group_size_only = MergeStrategy::Heuristic(0, UINT32_MAX, 4);
+  EXPECT_FALSE(group_size_only.IsNone());
+  EXPECT_FALSE(group_size_only.UseCosts());
+  EXPECT_EQ(group_size_only.PatchSizeMinBytes(), 0);
+  EXPECT_EQ(group_size_only.PatchSizeMaxBytes(), UINT32_MAX);
+  EXPECT_EQ(group_size_only.MinimumGroupSize(), 4);
+  EXPECT_NE(strategy, group_size_only);
+
+  EXPECT_TRUE(MergeStrategy::Heuristic(0, UINT32_MAX, 1).IsNone());
+  EXPECT_TRUE(MergeStrategy::Heuristic(0, UINT32_MAX, 0).IsNone());
 }
 
 TEST(MergeStrategyTest, UnigramProfile) {

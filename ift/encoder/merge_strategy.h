@@ -84,26 +84,27 @@ class MergeStrategy {
 
   // No merging will be performed, just produced the glyph segmentation based on
   // the provided input segments.
-  static MergeStrategy None() { return Heuristic(0, UINT32_MAX); }
+  static MergeStrategy None() { return Heuristic(0, UINT32_MAX, 1); }
 
   // A heuristic based merged will be performed that attempts to ensure patch
-  // sizes are within the specified bounds.
+  // sizes are within the specified bounds and segments meet min_group_size.
   //
   // A heuristic is used to identify candidate segments for merge that are
   // expected to improve the overall segmentation. The heuristic prioritizes
   // first merging segments that interact with each other, then segments that
   // are close together in the input ordering. Merges are performed in priority
   // order until patches associated with each segment are within the specified
-  // min/max limit.
+  // min/max limit and contain at least min_group_size codepoints.
   //
   // This will often be less optimal then the cost based strategy, but is faster
   // as far less merge candidates need to be evaluated.
   static MergeStrategy Heuristic(uint32_t patch_size_min_bytes,
-                                 uint32_t patch_size_max_bytes = UINT32_MAX) {
+                                 uint32_t patch_size_max_bytes = UINT32_MAX,
+                                 uint32_t min_group_size = 1) {
     // No probability profiles are added here: heuristic (and none) strategies
     // never consult probabilities, every read of ProbabilityProfiles() is
     // gated behind UseCosts().
-    return MergeStrategy(false, 0, 0, patch_size_min_bytes,
+    return MergeStrategy(false, 0, min_group_size, patch_size_min_bytes,
                          patch_size_max_bytes);
   }
 
@@ -150,7 +151,9 @@ class MergeStrategy {
     return false;
   }
 
-  bool IsNone() const { return !use_costs_ && patch_size_min_bytes_ == 0; }
+  bool IsNone() const {
+    return !use_costs_ && patch_size_min_bytes_ == 0 && min_group_size_ <= 1;
+  }
   bool UseCosts() const { return use_costs_; }
   bool UsePatchMerges() const { return use_patch_merges_; }
 
