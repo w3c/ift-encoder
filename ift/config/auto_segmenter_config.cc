@@ -58,6 +58,7 @@ namespace ift::config {
 
 // Segmentation will be configured to form groups of at least this many codepoints.
 static constexpr uint32_t kMinimumGroupSize = 4;
+static constexpr uint32_t kUnicodeRangeMinimumGroupSize = 20;
 
 // Smallest max depth for table keyed patch graph that will be configured.
 static constexpr uint32_t kSmallestMaxDepth = 3;
@@ -74,6 +75,8 @@ static constexpr double kScriptOverlapThreshold = 0.10;
 // Default min and max patch sizes (in bytes) for heuristic merging.
 static constexpr uint32_t kHeuristicMinPatchSize = 2500;
 static constexpr uint32_t kHeuristicMaxPatchSize = 20000;
+static constexpr uint32_t kUnicodeRangeHeuristicMinPatchSize = 5000;
+static constexpr uint32_t kUnicodeRangeHeuristicMaxPatchSize = 100000;
 
 // clang-format off
 // Quality Table:
@@ -918,15 +921,24 @@ static Status ApplyPrimaryScript(
   return absl::OkStatus();
 }
 
-static void ApplyQualityLevelTo(Quality quality,
+static void ApplyQualityLevelTo(Quality quality, TargetMode target_mode,
                                 HeuristicConfiguration& config) {
-  config.set_min_patch_size(kHeuristicMinPatchSize);
-  config.set_max_patch_size(kHeuristicMaxPatchSize);
-  config.set_min_group_size(kMinimumGroupSize);
+  if (target_mode == UNICODE_RANGE) {
+    config.set_min_patch_size(kUnicodeRangeHeuristicMinPatchSize);
+    config.set_max_patch_size(kUnicodeRangeHeuristicMaxPatchSize);
+    config.set_min_group_size(kUnicodeRangeMinimumGroupSize);
+  } else {
+    config.set_min_patch_size(kHeuristicMinPatchSize);
+    config.set_max_patch_size(kHeuristicMaxPatchSize);
+    config.set_min_group_size(kMinimumGroupSize);
+  }
 }
 
-static void ApplyQualityLevelTo(Quality quality, CostConfiguration& config) {
-  config.set_min_group_size(kMinimumGroupSize);
+static void ApplyQualityLevelTo(Quality quality, TargetMode target_mode,
+                                CostConfiguration& config) {
+  config.set_min_group_size(target_mode == UNICODE_RANGE
+                                ? kUnicodeRangeMinimumGroupSize
+                                : kMinimumGroupSize);
 
   switch (quality) {
     case ONE:
@@ -985,9 +997,11 @@ static void ApplyQualityLevelTo(Quality quality, FrequencyDataConfig& config) {
   }
 }
 
-static void ApplyQualityLevelTo(Quality quality, MergeGroup& merge_group) {
+static void ApplyQualityLevelTo(Quality quality, TargetMode target_mode,
+                                MergeGroup& merge_group) {
   if (merge_group.has_cost_config()) {
-    merge_group.set_preprocess_merging_group_size(kMinimumGroupSize);
+    merge_group.set_preprocess_merging_group_size(
+        target_mode == UNICODE_RANGE ? 1 : kMinimumGroupSize);
 
     switch (quality) {
       case ONE:
@@ -1022,7 +1036,9 @@ static void ApplyQualityLevelTo(Quality quality, MergeGroup& merge_group) {
 }
 
 static void ApplyQualityLevelTo(Quality quality, SegmenterConfig& config) {
-  config.set_preprocess_merging_group_size_for_ungrouped(kMinimumGroupSize * 3);
+  TargetMode target_mode = config.target_mode();
+  config.set_preprocess_merging_group_size_for_ungrouped(
+      target_mode == UNICODE_RANGE ? 1 : kMinimumGroupSize * 3);
 
   if (quality == ONE) {
     config.set_condition_analysis_mode(DEP_GRAPH_ONLY_WITH_SIMPLIFICATION);
@@ -1047,7 +1063,7 @@ static void ApplyQualityLevelTo(Quality quality, SegmenterConfig& config) {
       break;
   }
 
-  if (config.target_mode() != UNICODE_RANGE) {
+  if (target_mode != UNICODE_RANGE) {
     switch (quality) {
       case ONE:
       case TWO:
@@ -1066,18 +1082,20 @@ static void ApplyQualityLevelTo(Quality quality, SegmenterConfig& config) {
     }
   }
 
-  ApplyQualityLevelTo(quality, *config.mutable_base_heuristic_config());
-  ApplyQualityLevelTo(quality, *config.mutable_ungrouped_config());
-  ApplyQualityLevelTo(quality, *config.mutable_base_cost_config());
+  ApplyQualityLevelTo(quality, target_mode,
+                      *config.mutable_base_heuristic_config());
+  ApplyQualityLevelTo(quality, target_mode, *config.mutable_ungrouped_config());
+  ApplyQualityLevelTo(quality, target_mode, *config.mutable_base_cost_config());
 
   // Based on measured network overhead cost in practice from the
   // ift demo.
   config.mutable_base_cost_config()->set_network_overhead_cost(
       kDefaultNetworkCost);
-  config.mutable_base_cost_config()->set_experimental_use_patch_merges(config.target_mode() != UNICODE_RANGE);
+  config.mutable_base_cost_config()->set_experimental_use_patch_merges(
+      target_mode != UNICODE_RANGE);
 
   for (auto& merge_group : *config.mutable_merge_groups()) {
-    ApplyQualityLevelTo(quality, merge_group);
+    ApplyQualityLevelTo(quality, target_mode, merge_group);
   }
 }
 
