@@ -6,6 +6,7 @@
 #include <optional>
 #include <vector>
 
+#include "absl/flags/declare.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "ift/common/int_set.h"
@@ -18,6 +19,8 @@
 #include "ift/encoder/types.h"
 #include "ift/freq/probability_calculator.h"
 #include "ift/freq/segment_probability_cache.h"
+
+ABSL_DECLARE_FLAG(bool, batch_non_inert_init_font_moves);
 
 namespace ift::encoder {
 
@@ -361,9 +364,33 @@ class Merger {
       size_t profile_index = 0) const;
   ift::common::SegmentSet InitFontSegmentsToCheck(
       const ift::common::SegmentSet& inscope) const;
-  absl::btree_map<ActivationCondition, ift::common::GlyphSet>
-  InitFontConditionsToCheck(const ift::common::SegmentSet& to_check,
-                            bool batch_mode) const;
+  struct InitFontCandidate {
+    ActivationCondition condition;
+    ift::common::GlyphSet glyphs;
+    double probability;
+    uint32_t patch_size;
+    double best_case_delta;
+    uint32_t smallest_size_increase = UINT32_MAX;
+    bool is_inert;
+  };
+
+  struct InitFontMove {
+    ift::common::GlyphSet glyphs;
+    double cost_delta = 0.0;
+  };
+
+  absl::Status CollectInitFontCandidates(
+      const ift::common::SegmentSet& segments,
+      const ift::common::SegmentSet& checked_segments, size_t profile_index,
+      double threshold, std::vector<InitFontCandidate>& candidates) const;
+
+  absl::StatusOr<std::optional<InitFontMove>> SelectInitFontBatchMove(
+      uint32_t init_font_size, double threshold, bool inert_only,
+      std::vector<InitFontCandidate>& candidates);
+
+  absl::StatusOr<std::optional<InitFontMove>> SelectInitFontSingleMove(
+      uint32_t init_font_size, double threshold,
+      std::vector<InitFontCandidate>& candidates);
 
   // Stores the broader complete segmentation.
   std::shared_ptr<SegmentationContext> context_;
