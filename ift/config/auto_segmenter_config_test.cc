@@ -720,22 +720,22 @@ TEST_F(AutoSegmenterConfigTest, Roboto_UnspecifiedPrimary_UnicodeRange) {
   // - Combining marks are not ignored for overlap detection so latin + cyrillic are grouped.
   ASSERT_EQ(config_string, R"(brotli_quality: 11
 base_heuristic_config {
-  min_patch_size: 2500
-  max_patch_size: 20000
-  min_group_size: 4
+  min_patch_size: 5000
+  max_patch_size: 100000
+  min_group_size: 20
 }
 base_cost_config {
   network_overhead_cost: 200
-  min_group_size: 4
+  min_group_size: 20
   optimization_cutoff_fraction: 0.005
   experimental_use_patch_merges: false
 }
 ungrouped_config {
-  min_patch_size: 2500
-  max_patch_size: 20000
-  min_group_size: 4
+  min_patch_size: 5000
+  max_patch_size: 100000
+  min_group_size: 20
 }
-preprocess_merging_group_size_for_ungrouped: 12
+preprocess_merging_group_size_for_ungrouped: 1
 merge_groups {
   name: "Cyrillic+Latin"
   segment_ids {
@@ -748,7 +748,7 @@ merge_groups {
     values: 1026
     values: 1027
   }
-  preprocess_merging_group_size: 4
+  preprocess_merging_group_size: 1
   preprocess_merging_probability_threshold: 0.0005
   cost_config {
     frequency_data {
@@ -768,7 +768,7 @@ merge_groups {
     values: 901
     values: 916
   }
-  preprocess_merging_group_size: 4
+  preprocess_merging_group_size: 1
   preprocess_merging_probability_threshold: 0.0005
   cost_config {
     frequency_data {
@@ -806,6 +806,20 @@ TEST_F(AutoSegmenterConfigTest, UnicodeRange_QualityLevels) {
   EXPECT_FALSE(config_q7->base_cost_config().experimental_use_patch_merges());
   EXPECT_THAT(GetUseBigrams(*config_q7), Each(true));
   EXPECT_TRUE(GetScriptsWithInitialMergeThreshold(*config_q7).empty());
+
+  for (const SegmenterConfig* config : {&*config_q1, &*config_q7}) {
+    EXPECT_EQ(config->base_cost_config().min_group_size(), 20);
+    EXPECT_EQ(config->base_heuristic_config().min_group_size(), 20);
+    EXPECT_EQ(config->base_heuristic_config().min_patch_size(), 5000);
+    EXPECT_EQ(config->base_heuristic_config().max_patch_size(), 100000);
+    EXPECT_EQ(config->ungrouped_config().min_group_size(), 20);
+    EXPECT_EQ(config->ungrouped_config().min_patch_size(), 5000);
+    EXPECT_EQ(config->ungrouped_config().max_patch_size(), 100000);
+    EXPECT_EQ(config->preprocess_merging_group_size_for_ungrouped(), 1);
+    for (const auto& mg : config->merge_groups()) {
+      EXPECT_EQ(mg.preprocess_merging_group_size(), 1);
+    }
+  }
 }
 
 TEST_F(AutoSegmenterConfigTest, Roboto_InteractingScripts_UnicodeRange) {
