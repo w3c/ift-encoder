@@ -487,6 +487,75 @@ static Status GroupInteractingScripts(
   return absl::OkStatus();
 }
 
+// In UNICODE_RANGE mode, when splitting primary_script out of a multi-script
+// merge group, moves any codepoints in remaining_codepoints that belong to the
+// same glyph-interaction connected component as primary_codepoints into
+// primary_codepoints so that interacting segments are not split across merge
+// groups.
+static StatusOr<bool> PullInteractingCodepointsIntoPrimary(
+    hb_face_t* face, const ift::common::DataFileResolver& resolver,
+    const CodepointSet& default_codepoints,
+    const btree_set<hb_tag_t>& additional_default_features,
+    CodepointSet& primary_codepoints, CodepointSet& remaining_codepoints) {
+  if (primary_codepoints.empty() || remaining_codepoints.empty()) {
+    return false;
+  }
+
+  std::vector<hb_codepoint_t> remaining_list(remaining_codepoints.begin(),
+                                             remaining_codepoints.end());
+
+  std::unique_ptr<GlyphClosureCache> closure_cache =
+      TRY(GlyphClosureCache::Create(face, resolver));
+
+  SubsetDefinition init_segment;
+  init_segment.codepoints = default_codepoints;
+  init_segment.feature_tags = additional_default_features;
+  AddInitSubsetDefaults(init_segment);
+
+  std::vector<Segment> segments;
+  segments.reserve(1 + remaining_list.size());
+  segments.emplace_back(SubsetDefinition::Codepoints(primary_codepoints));
+  for (hb_codepoint_t cp : remaining_list) {
+    segments.emplace_back(SubsetDefinition::Codepoints({cp}));
+  }
+
+  std::unique_ptr<RequestedSegmentationInformation> segmentation_info =
+      TRY(RequestedSegmentationInformation::Create(
+          std::move(segments), init_segment, *closure_cache));
+  std::unique_ptr<DependencyClosure> dependency_closure =
+      TRY(DependencyClosure::CreateImmutable(segmentation_info.get(), face,
+                                             resolver));
+
+  const GlyphSet& always_true = dependency_closure->AlwaysTrueGlyphs();
+  GlyphPartition partition(1 + remaining_list.size());
+  for (const auto& [gid, interacting] :
+       dependency_closure->AllGlyphInteractingSegments()) {
+    if (interacting.size() <= 1 || always_true.contains(gid)) {
+      continue;
+    }
+    TRYV(partition.Union(interacting));
+  }
+
+  uint32_t primary_rep = TRY(partition.Find(0));
+  CodepointSet pulled;
+  for (uint32_t i = 0; i < remaining_list.size(); ++i) {
+    if (TRY(partition.Find(i + 1)) == primary_rep) {
+      pulled.insert(remaining_list[i]);
+    }
+  }
+
+  if (pulled.empty()) {
+    return false;
+  }
+
+  LOG(INFO) << "Moving " << pulled.size()
+            << " codepoints from remaining scripts into primary script due to "
+               "glyph condition interactions.";
+  primary_codepoints.union_set(pulled);
+  remaining_codepoints.subtract(pulled);
+  return true;
+}
+
 // Groups scripts which significantly overlap each other together. Scripts
 // which don't overlap anything are placed in a group by themselves.
 //
@@ -1384,9 +1453,6 @@ StatusOr<SegmenterConfig> AutoSegmenterConfig::GenerateConfig(
       GroupCodepointSetOverride({primary_script_file}, freq_list,
                                 codepoints_added_to_script,
                                 non_init_unicodes);
-    AddMergeGroup({primary_script_file}, primary_script_file,
-      primary_script_override,
-      config);
 
     // The rest of the group still needs to be handled, but only for the
     // codepoints which the primary script's merge group doesn't already
@@ -1399,16 +1465,30 @@ StatusOr<SegmenterConfig> AutoSegmenterConfig::GenerateConfig(
       }
     }
 
+    CodepointSet primary_codepoints =
+      primary_script_override.value_or(
+        CoveredCodepoints(
+          std::vector<std::string>{primary_script_file}, freq_list, non_init_unicodes));
+
     CodepointSet remaining_codepoints =
       GroupCodepointSetOverride(remaining_scripts, freq_list,
                                 codepoints_added_to_script,
                                 non_init_unicodes)
       .value_or(CoveredCodepoints(remaining_scripts, freq_list, non_init_unicodes));
 
-    remaining_codepoints.subtract(
-      primary_script_override.value_or(
-        CoveredCodepoints(
-          std::vector<std::string>{primary_script_file}, freq_list, non_init_unicodes)));
+    remaining_codepoints.subtract(primary_codepoints);
+
+    if (target_mode == UNICODE_RANGE) {
+      if (TRY(PullInteractingCodepointsIntoPrimary(
+              face, resolver, default_codepoints, additional_default_features,
+              primary_codepoints, remaining_codepoints))) {
+        primary_script_override = std::move(primary_codepoints);
+      }
+    }
+
+    AddMergeGroup({primary_script_file}, primary_script_file,
+      primary_script_override,
+      config);
 
     if (remaining_codepoints.empty()) {
       // The primary script covers everything the rest of the group does, no

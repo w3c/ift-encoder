@@ -1134,6 +1134,8 @@ TEST_F(AutoSegmenterConfigTest,
   // - 0x0391 interacted only with Latin -> Latin
   // - 0x04c6 interacted only with Cyrillic -> Cyrillic
   // - 0x04c2 interacted with both -> Latin (primary script takes precedence)
+  // Because 0x04c2 uses 0x436 as a component, closure-aware splitting also
+  // pulls 0x436 into Latin so that interacting codepoints stay in one group.
   auto split_config_or = AutoSegmenterConfig::GenerateConfig(
       subset_face.get(), *resolver, "Script_latin", std::nullopt,
       UNICODE_RANGE);
@@ -1145,11 +1147,11 @@ TEST_F(AutoSegmenterConfigTest,
   auto latin_covered = GetSegmentIds(*split_config_or, kLatin.first);
   ASSERT_TRUE(latin_covered.has_value());
   EXPECT_EQ(*latin_covered,
-            CodepointSet({'A', 'B', 0x0102, 0x0391, 0x04c2}));
+            CodepointSet({'A', 'B', 0x0102, 0x0391, 0x0436, 0x04c2}));
 
   auto cyrillic_covered = GetSegmentIds(*split_config_or, kCyrillic.first);
   ASSERT_TRUE(cyrillic_covered.has_value());
-  EXPECT_EQ(*cyrillic_covered, CodepointSet({0x401, 0x436, 0x43b, 0x04c6}));
+  EXPECT_EQ(*cyrillic_covered, CodepointSet({0x401, 0x43b, 0x04c6}));
   EXPECT_FALSE(latin_covered->intersects(*cyrillic_covered));
 }
 
@@ -1226,6 +1228,81 @@ TEST_F(AutoSegmenterConfigTest,
   ASSERT_TRUE(latin_covered.has_value());
   EXPECT_EQ(*latin_covered, CodepointSet({'b', 'c', 'i', 0x0300, 0x0485}));
   EXPECT_FALSE(GetSegmentIds(*config_or, kCyrillic.first).has_value());
+}
+
+TEST_F(AutoSegmenterConfigTest,
+       Roboto_ClosureAwarePrimarySplit_DirectAndTransitive_UnicodeRange) {
+  // 0x0386 (Alphatonos) uses 'A' (in Latin) and tonos as components.
+  // 0x0389 (Etatonos) uses 'H' (not mapped in subset) and tonos, so it
+  // interacts transitively with Latin via 0x0386's shared tonos glyph.
+  // 0x0394 (Delta) does not interact with Latin, 0x0386, or 0x0389.
+  {
+    hb_face_unique_ptr subset_face =
+        Subset(face_.get(), {'A', 'B', 'C', 0x0386, 0x0389, 0x0394});
+    ASSERT_TRUE(subset_face.get());
+
+    auto config_or = AutoSegmenterConfig::GenerateConfig(
+        subset_face.get(), *resolver, "Script_latin", std::nullopt,
+        UNICODE_RANGE);
+    ASSERT_TRUE(config_or.ok()) << config_or.status();
+
+    EXPECT_THAT(GetScripts(*config_or), UnorderedElementsAre(kLatin, kGreek));
+
+    auto latin_covered = GetSegmentIds(*config_or, kLatin.first);
+    ASSERT_TRUE(latin_covered.has_value());
+    EXPECT_EQ(*latin_covered, CodepointSet({'A', 'B', 'C', 0x0386, 0x0389}));
+
+    auto greek_covered = GetSegmentIds(*config_or, kGreek.first);
+    ASSERT_TRUE(greek_covered.has_value());
+    EXPECT_EQ(*greek_covered, CodepointSet({0x0394}));
+  }
+
+  // When every codepoint in the remaining script interacts with the primary
+  // script, all of them are pulled into primary and no remaining group is
+  // emitted.
+  {
+    hb_face_unique_ptr subset_face =
+        Subset(face_.get(), {'A', 'B', 'C', 0x0386, 0x0389});
+    ASSERT_TRUE(subset_face.get());
+
+    auto config_or = AutoSegmenterConfig::GenerateConfig(
+        subset_face.get(), *resolver, "Script_latin", std::nullopt,
+        UNICODE_RANGE);
+    ASSERT_TRUE(config_or.ok()) << config_or.status();
+
+    EXPECT_THAT(GetScripts(*config_or), UnorderedElementsAre(kLatin));
+
+    auto latin_covered = GetSegmentIds(*config_or, kLatin.first);
+    ASSERT_TRUE(latin_covered.has_value());
+    EXPECT_EQ(*latin_covered, CodepointSet({'A', 'B', 'C', 0x0386, 0x0389}));
+  }
+}
+
+TEST_F(AutoSegmenterConfigTest,
+       Roboto_ClosureAwarePrimarySplit_SimplifiedCondition_UnicodeRange) {
+  // In Roboto's ccmp lookup, 'i' + {0x0300, 0x0486} triggers dotlessi.
+  // Because both 'i' and 0x0300 are in Latin, dotlessi's condition simplifies
+  // to s_latin (absorbing s_0486), but AllGlyphInteractingSegments retains
+  // s_0486 so closure-aware splitting pulls 0x0486 into Latin while leaving
+  // non-interacting Cyrillic codepoints in Cyrillic.
+  hb_face_unique_ptr subset_face = Subset(
+      face_.get(), {'b', 'c', 'i', 0x0300, 0x0401, 0x0402, 0x0403, 0x0486});
+  ASSERT_TRUE(subset_face.get());
+
+  auto config_or = AutoSegmenterConfig::GenerateConfig(
+      subset_face.get(), *resolver, "Script_latin", std::nullopt,
+      UNICODE_RANGE);
+  ASSERT_TRUE(config_or.ok()) << config_or.status();
+
+  EXPECT_THAT(GetScripts(*config_or), UnorderedElementsAre(kLatin, kCyrillic));
+
+  auto latin_covered = GetSegmentIds(*config_or, kLatin.first);
+  ASSERT_TRUE(latin_covered.has_value());
+  EXPECT_EQ(*latin_covered, CodepointSet({'b', 'c', 'i', 0x0300, 0x0486}));
+
+  auto cyrillic_covered = GetSegmentIds(*config_or, kCyrillic.first);
+  ASSERT_TRUE(cyrillic_covered.has_value());
+  EXPECT_EQ(*cyrillic_covered, CodepointSet({0x0401, 0x0402, 0x0403}));
 }
 
 }  // namespace
