@@ -34,6 +34,14 @@ void PrintTo(const MergeStrategy& strategy, std::ostream* os) {
         << "  pre_closure_probability_threshold = "
         << strategy.PreClosureProbabilityThreshold() << std::endl;
     *os << "}" << std::endl;
+  } else {
+    *os << "Heuristic {" << std::endl
+        << "  min_patch_size = " << strategy.PatchSizeMinBytes() << std::endl
+        << "  max_patch_size = " << strategy.PatchSizeMaxBytes() << std::endl
+        << "  min_group_size = " << strategy.MinimumGroupSize() << std::endl
+        << "  pre_closure_group_size = " << strategy.PreClosureGroupSize()
+        << std::endl
+        << "}" << std::endl;
   }
 }
 

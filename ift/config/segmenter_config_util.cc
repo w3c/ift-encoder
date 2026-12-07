@@ -309,7 +309,8 @@ static MergeStrategy ProtoToStrategy(const HeuristicConfiguration& base,
   HeuristicConfiguration merged = base;
   merged.MergeFrom(config);
   return MergeStrategy::Heuristic(merged.min_patch_size(),
-                                  merged.max_patch_size());
+                                  merged.max_patch_size(),
+                                  merged.min_group_size());
 }
 
 StatusOr<std::pair<SegmentSet, MergeStrategy>>

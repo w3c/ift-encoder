@@ -176,6 +176,7 @@ brotli_quality_for_initial_font_merging: 9
 base_heuristic_config {
   min_patch_size: 2500
   max_patch_size: 20000
+  min_group_size: 4
 }
 base_cost_config {
   network_overhead_cost: 200
@@ -186,6 +187,7 @@ base_cost_config {
 ungrouped_config {
   min_patch_size: 2500
   max_patch_size: 20000
+  min_group_size: 4
 }
 preprocess_merging_group_size_for_ungrouped: 12
 merge_groups {
@@ -720,6 +722,7 @@ TEST_F(AutoSegmenterConfigTest, Roboto_UnspecifiedPrimary_UnicodeRange) {
 base_heuristic_config {
   min_patch_size: 2500
   max_patch_size: 20000
+  min_group_size: 4
 }
 base_cost_config {
   network_overhead_cost: 200
@@ -730,6 +733,7 @@ base_cost_config {
 ungrouped_config {
   min_patch_size: 2500
   max_patch_size: 20000
+  min_group_size: 4
 }
 preprocess_merging_group_size_for_ungrouped: 12
 merge_groups {

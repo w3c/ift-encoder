@@ -322,6 +322,7 @@ class Merger {
   struct InertProbe {
     ift::common::SegmentSet batch;
     ift::common::GlyphSet glyphs;
+    ift::common::CodepointSet codepoints;
     ift::common::SegmentSet::const_iterator next_it;
     size_t added_count = 0;
     bool hit_non_inert = false;
@@ -334,6 +335,7 @@ class Merger {
       segment_index_t base_segment_index,
       const ift::common::SegmentSet& accepted_batch,
       const ift::common::GlyphSet& accepted_glyphs,
+      const ift::common::CodepointSet& accepted_codepoints,
       ift::common::SegmentSet::const_iterator start_it,
       size_t max_to_add) const;
 

@@ -2812,6 +2812,111 @@ TEST_F(ClosureGlyphSegmenterTest,
   }
 }
 
+TEST_F(ClosureGlyphSegmenterTest, HeuristicStrategy_MinGroupSize) {
+  // 7 inert single-codepoint segments with min_patch_size = 0 and
+  // min_group_size = 4. The first 4 segments should batch into s0 in a single
+  // merge, leaving the remaining 3 to merge together into s4.
+  std::vector<Segment> segments = {
+      {{'a'}}, {{'b'}}, {{'c'}}, {{'d'}}, {{'e'}}, {{'g'}}, {{'h'}},
+  };
+
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
+      roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
+      segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
+      resolver);
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
+
+  SegmentSet all_segments{0, 1, 2, 3, 4, 5, 6};
+  Merger merger = *Merger::New(
+      context, MergeStrategy::Heuristic(0, UINT32_MAX, /*min_group_size=*/4),
+      all_segments, all_segments);
+
+  auto modified = merger.TryNextMerge();
+  ASSERT_TRUE(modified.ok()) << modified.status();
+  ASSERT_TRUE(modified->has_value());
+  EXPECT_EQ((*modified)->base_segment, 0);
+  EXPECT_EQ((*modified)->segments, (SegmentSet{0, 1, 2, 3}));
+  ASSERT_TRUE(context->ReprocessChanged(**modified).ok());
+
+  modified = merger.TryNextMerge();
+  ASSERT_TRUE(modified.ok()) << modified.status();
+  ASSERT_TRUE(modified->has_value());
+  EXPECT_EQ((*modified)->base_segment, 4);
+  EXPECT_EQ((*modified)->segments, (SegmentSet{4, 5, 6}));
+  ASSERT_TRUE(context->ReprocessChanged(**modified).ok());
+
+  modified = merger.TryNextMerge();
+  ASSERT_TRUE(modified.ok()) << modified.status();
+  EXPECT_FALSE(modified->has_value());
+}
+
+TEST_F(ClosureGlyphSegmenterTest,
+       HeuristicStrategy_MinGroupSize_RespectsBothPatchSizeAndMaxPatchSize) {
+  std::vector<SubsetDefinition> segments = {
+      {'a'}, {'b'}, {'c'}, {'d'}, {'e'}, {'g'},
+  };
+
+  PatchSizeCacheImpl patch_sizer(roboto.get(), segmenter.brotli_quality());
+  // Glyphs for 'a', 'b', 'c', 'd', 'e' are 69, 70, 71, 72, 73.
+  uint32_t a_b_size = *patch_sizer.GetPatchSize({69, 70});
+  uint32_t a_b_c_size = *patch_sizer.GetPatchSize({69, 70, 71});
+  uint32_t a_b_c_d_e_size = *patch_sizer.GetPatchSize({69, 70, 71, 72, 73});
+
+  // 1. min_patch_size met at 2 codepoints, but min_group_size = 4 keeps
+  //    merging until 4 codepoints.
+  {
+    auto result = segmenter.CodepointToGlyphSegments(
+        roboto.get(), {}, segments,
+        MergeStrategy::Heuristic(a_b_size, UINT32_MAX, /*min_group_size=*/4));
+    ASSERT_TRUE(result.ok()) << result.status();
+    std::vector<SubsetDefinition> expected = {
+        {'a', 'b', 'c', 'd'}, {}, {}, {}, {'e', 'g'}, {},
+    };
+    EXPECT_EQ(result->Segments(), expected);
+  }
+
+  // 2. min_group_size = 3 met at 3 codepoints, but min_patch_size requires 5
+  //    codepoints, so merging continues until both minimums are satisfied.
+  {
+    auto result = segmenter.CodepointToGlyphSegments(
+        roboto.get(), {}, segments,
+        MergeStrategy::Heuristic(a_b_c_d_e_size, UINT32_MAX,
+                                 /*min_group_size=*/3));
+    ASSERT_TRUE(result.ok()) << result.status();
+    std::vector<SubsetDefinition> expected = {
+        {'a', 'b', 'c', 'd', 'e'}, {}, {}, {}, {}, {'g'},
+    };
+    EXPECT_EQ(result->Segments(), expected);
+  }
+
+  // 3. max_patch_size caps merging even when min_group_size is not yet reached.
+  {
+    auto result = segmenter.CodepointToGlyphSegments(
+        roboto.get(), {}, segments,
+        MergeStrategy::Heuristic(0, a_b_c_size, /*min_group_size=*/5));
+    ASSERT_TRUE(result.ok()) << result.status();
+    EXPECT_EQ(result->Segments().at(0), (SubsetDefinition{'a', 'b', 'c'}));
+  }
+}
+
+TEST_F(ClosureGlyphSegmenterTest,
+       HeuristicStrategy_MinGroupSize_NonInertSegments) {
+  // 'f' and 'i' interact via the fi ligature (non-inert); 'a', 'b', 'c' are
+  // inert. With min_patch_size = 1 and min_group_size = 4, 'f' merges with
+  // interacting 'i' first and then continues merging with 'a' and 'b' to reach
+  // 4 codepoints.
+  std::vector<SubsetDefinition> segments = {{'f'}, {'a'}, {'b'}, {'i'}, {'c'}};
+  auto result = segmenter.CodepointToGlyphSegments(
+      roboto.get(), {}, segments,
+      MergeStrategy::Heuristic(1, UINT32_MAX, /*min_group_size=*/4));
+  ASSERT_TRUE(result.ok()) << result.status();
+  std::vector<SubsetDefinition> expected = {
+      {'f', 'i', 'a', 'b'}, {}, {}, {}, {'c'},
+  };
+  EXPECT_EQ(result->Segments(), expected);
+}
+
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 

@@ -1157,4 +1157,38 @@ TEST_F(SegmenterConfigUtilTest,
   }
 }
 
+TEST_F(SegmenterConfigUtilTest, ConfigToMergeGroups_HeuristicMinGroupSize) {
+  SegmenterConfig config;
+  config.mutable_base_heuristic_config()->set_min_patch_size(100);
+  config.mutable_base_heuristic_config()->set_max_patch_size(5000);
+  config.mutable_base_heuristic_config()->set_min_group_size(8);
+
+  // Inherits min_group_size from base_heuristic_config.
+  auto* group1 = config.add_merge_groups();
+  group1->mutable_segment_ids()->add_values(0x41);
+  group1->mutable_heuristic_config()->set_min_patch_size(200);
+
+  // Overrides min_group_size from base_heuristic_config.
+  auto* group2 = config.add_merge_groups();
+  group2->mutable_segment_ids()->add_values(0x42);
+  group2->mutable_heuristic_config()->set_min_group_size(12);
+
+  // ungrouped_config inherits base_heuristic_config unless overridden.
+  config.mutable_ungrouped_config()->set_min_patch_size(300);
+
+  CodepointSet font_codepoints{0x41, 0x42, 0x43};
+  SegmenterConfigUtil util("", resolver);
+
+  std::vector<SubsetDefinition> segments_out;
+  auto groups =
+      util.ConfigToMergeGroups(config, font_codepoints, {}, segments_out);
+  ASSERT_TRUE(groups.ok()) << groups.status();
+
+  EXPECT_EQ(*groups, (btree_map<SegmentSet, MergeStrategy>{
+                         {{0}, MergeStrategy::Heuristic(200, 5000, 8)},
+                         {{1}, MergeStrategy::Heuristic(100, 5000, 12)},
+                         {{2}, MergeStrategy::Heuristic(300, 5000, 8)},
+                     }));
+}
+
 // TODO test for feature segment auto generation.
