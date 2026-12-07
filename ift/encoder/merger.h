@@ -44,6 +44,7 @@ class Merger {
                   std::move(cached_agg_prob));
     TRYV(merger.InitSegmentCalculators());
     TRYV(merger.InitOptimizationCutoff());
+    merger.InitCodepointOrderedSegments();
     return merger;
   }
 
@@ -286,6 +287,7 @@ class Merger {
   absl::StatusOr<uint32_t> ComputeAndCacheBasePatchOverhead() const;
   void EnsurePatchSizeCacheValid() const;
   absl::Status InitOptimizationCutoff();
+  void InitCodepointOrderedSegments();
   absl::StatusOr<segment_index_t> ComputeSegmentCutoff() const;
 
   absl::StatusOr<std::optional<InvalidationSet>> MergeSegmentWithCosts(
@@ -319,11 +321,12 @@ class Merger {
   absl::StatusOr<std::optional<InvalidationSet>> TryMergingABaseSegment(
       segment_index_t base_segment_index);
 
+  template <typename Iterator>
   struct InertProbe {
     ift::common::SegmentSet batch;
     ift::common::GlyphSet glyphs;
     ift::common::CodepointSet codepoints;
-    ift::common::SegmentSet::const_iterator next_it;
+    Iterator next_it;
     size_t added_count = 0;
     bool hit_non_inert = false;
   };
@@ -331,18 +334,24 @@ class Merger {
   bool CanMergeAsBaseSegment(segment_index_t base_segment_index,
                              segment_index_t candidate) const;
 
-  InertProbe CollectInertProbe(
+  template <typename Iterator>
+  InertProbe<Iterator> CollectInertProbe(
       segment_index_t base_segment_index,
       const ift::common::SegmentSet& accepted_batch,
       const ift::common::GlyphSet& accepted_glyphs,
-      const ift::common::CodepointSet& accepted_codepoints,
-      ift::common::SegmentSet::const_iterator start_it,
-      size_t max_to_add) const;
+      const ift::common::CodepointSet& accepted_codepoints, Iterator start_it,
+      Iterator end_it, size_t max_to_add) const;
 
+  template <typename Iterator>
   absl::StatusOr<ift::common::SegmentSet> FindInertBatchToMerge(
       segment_index_t base_segment_index,
       const ift::common::GlyphSet& base_glyphs, uint32_t base_patch_size,
-      ift::common::SegmentSet::const_iterator& next_segment_it);
+      Iterator& next_segment_it, Iterator end_it);
+
+  template <typename Iterator>
+  absl::StatusOr<std::optional<InvalidationSet>> TryMergingABaseSegmentFrom(
+      segment_index_t base_segment_index, Iterator next_segment_it,
+      Iterator end_it);
 
   absl::StatusOr<std::optional<InvalidationSet>> TryMergingACompositeCondition(
       segment_index_t base_segment_index);
@@ -351,7 +360,19 @@ class Merger {
       segment_index_t base_segment_index,
       const ift::common::SegmentSet& to_merge_segments_);
 
+  bool IsCodepointOrderedSegment(segment_index_t s) const {
+    if (context_->GetTargetMode() != config::UNICODE_RANGE ||
+        strategy_.IsNone()) {
+      return false;
+    }
+    return !strategy_.UseCosts() || s >= optimization_cutoff_segment_;
+  }
+
   void MarkFinished(segment_index_t s) {
+    if (!codepoint_ordered_segments_.empty() && IsCodepointOrderedSegment(s)) {
+      codepoint_ordered_segments_.erase(CodepointOrderedSegment(
+          context_->SegmentationInfo().Segments().at(s), s));
+    }
     candidate_segments_.erase(s);
     all_pairs_merger_.MarkFinished(s);
   }
@@ -410,10 +431,40 @@ class Merger {
   // inscope_segments_ for being shared with other groups.
   ift::common::SegmentSet inscope_segments_for_init_move_;
 
+  struct CodepointOrderedSegment {
+    CodepointOrderedSegment(const Segment& segment,
+                            segment_index_t segment_index)
+        : min_codepoint(
+              segment.Definition().codepoints.min().value_or(UINT32_MAX)),
+          segment_index(segment_index) {}
+
+    hb_codepoint_t min_codepoint;
+    segment_index_t segment_index;
+
+    bool operator<(const CodepointOrderedSegment& other) const {
+      if (min_codepoint != other.min_codepoint) {
+        return min_codepoint < other.min_codepoint;
+      }
+      return segment_index < other.segment_index;
+    }
+  };
+
+  static segment_index_t SegmentIndexOf(segment_index_t s) { return s; }
+  static segment_index_t SegmentIndexOf(const CodepointOrderedSegment& s) {
+    return s.segment_index;
+  }
+
   // Segments greater than this value do not have optimization used when
   // selecting merges. Merging is done via simple selection until minimum group
   // sizes are met.
   segment_index_t optimization_cutoff_segment_;
+
+  // In UNICODE_RANGE mode, active segments ordered by their minimum codepoint
+  // so merging groups sequential codepoints into compact unicode-ranges. In
+  // cost-based mode this holds segments at or above
+  // optimization_cutoff_segment_; in heuristic mode it holds all active
+  // candidate segments.
+  absl::btree_set<CodepointOrderedSegment> codepoint_ordered_segments_;
 
   // Percent reduction of data beyond the single largest input patch.
   absl::btree_map<int32_t, uint32_t> merged_size_reduction_histogram_;
