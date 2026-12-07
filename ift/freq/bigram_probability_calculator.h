@@ -21,7 +21,7 @@
 
 namespace ift::freq {
 
-constexpr size_t BIGRAM_PROBABILITY_CACHE_SIZE = 25000;
+constexpr size_t BIGRAM_PROBABILITY_CACHE_SIZE = 150000;
 
 class BigramSegmentProbabilityCalculator;
 
