@@ -1,8 +1,12 @@
 #include "ift/encoder/merger.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <utility>
+#include <vector>
 
+#include "absl/container/flat_hash_set.h"
 #include "absl/flags/flag.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -16,6 +20,7 @@
 using absl::btree_map;
 using absl::btree_set;
 using absl::flat_hash_map;
+using absl::flat_hash_set;
 using absl::Status;
 using absl::StatusOr;
 using ift::common::GlyphSet;
@@ -24,6 +29,9 @@ using ift::common::SegmentSet;
 ABSL_FLAG(bool, record_merged_size_reductions, false,
           "When enabled the merger will record the percent size reductions of "
           "each assessed merge.");
+ABSL_FLAG(bool, batch_non_inert_init_font_moves, false,
+          "When enabled, MoveSegmentsToInitFont batches non-inert condition "
+          "moves per pass instead of moving them one at a time.");
 
 namespace ift::encoder {
 
@@ -259,35 +267,153 @@ StatusOr<SegmentSet> Merger::InitFontApplyProbabilityThreshold(
   return inscope;
 }
 
-btree_map<ActivationCondition, GlyphSet> Merger::InitFontConditionsToCheck(
-    const SegmentSet& to_check, bool batch_mode) const {
-  // We only want to check conditions that use at least one segment which is
-  // inscope for moving to the init font.
-  btree_map<ActivationCondition, GlyphSet> conditions;
-  for (segment_index_t s : to_check) {
-    if (Context().SegmentationInfo().Segments().at(s).Definition().Empty()) {
+Status Merger::CollectInitFontCandidates(
+    const SegmentSet& segments, const SegmentSet& checked_segments,
+    size_t profile_index, double threshold,
+    std::vector<InitFontCandidate>& candidates) const {
+  if (segments.empty()) {
+    return absl::OkStatus();
+  }
+
+  const auto* calculator = TRY(SegmentProbabilityCalculator(profile_index));
+  const auto& segment_defs = Context().SegmentationInfo().Segments();
+  const auto& conditions_and_glyphs =
+      Context().glyph_groupings.ConditionsAndGlyphs();
+  const auto& inert_segments = Context().InertSegments();
+  double best_case_reduction = Strategy().BestCaseSizeReductionFraction();
+  double per_request_overhead = Strategy().NetworkOverheadCost();
+  size_t initial_size = candidates.size();
+  flat_hash_set<const ActivationCondition*> seen_conditions;
+
+  for (segment_index_t s : segments) {
+    if (segment_defs.at(s).Definition().Empty()) {
       continue;
     }
     for (const ActivationCondition* c :
          Context().glyph_groupings.TriggeringSegmentToConditions(s)) {
-      if (conditions.contains(*c)) {
+      if (!seen_conditions.insert(c).second) {
+        continue;
+      }
+      if (!checked_segments.empty() && c->Intersects(checked_segments)) {
         continue;
       }
 
-      if (batch_mode) {
-        SegmentSet triggering_segments = c->TriggeringSegments();
-        if (triggering_segments.size() != 1 ||
-            !Context().InertSegments().contains(*triggering_segments.begin())) {
-          // Non-inert conditions are skipped during the batch processing.
-          continue;
-        }
+      double probability = TRY(c->Probability(*calculator));
+      // Best-case delta for patch size S is
+      //   (best_case_reduction - P) * S - P * per_request_overhead.
+      // When P <= best_case_reduction, this is >= -P * per_request_overhead
+      // for all S >= 0, so we can reject without sizing `glyphs`.
+      if (probability <= best_case_reduction &&
+          -probability * per_request_overhead >= threshold + 1e-9) {
+        continue;
       }
 
-      GlyphSet glyphs = Context().glyph_groupings.ConditionsAndGlyphs().at(*c);
-      conditions.insert(std::make_pair(*c, glyphs));
+      const GlyphSet& glyphs = conditions_and_glyphs.at(*c);
+      uint32_t patch_size = TRY(
+          Context().patch_size_cache_for_init_font->GetPatchSize(glyphs));
+      double best_case_delta = CandidateMerge::ComputeBestCaseInitFontCostDelta(
+          *this, probability, patch_size);
+      VLOG(1) << "best case cost_delta for move of glyphs " << glyphs.ToString()
+              << " to the initial font = " << best_case_delta;
+      if (best_case_delta >= threshold) {
+        continue;
+      }
+
+      bool is_inert = c->IsUnitary() &&
+                      inert_segments.contains(*c->conditions().at(0).begin());
+      candidates.push_back(InitFontCandidate{
+          .condition = *c,
+          .glyphs = glyphs,
+          .probability = probability,
+          .patch_size = patch_size,
+          .best_case_delta = best_case_delta,
+          .is_inert = is_inert,
+      });
     }
   }
-  return conditions;
+
+  if (candidates.size() > initial_size) {
+    std::sort(candidates.begin(), candidates.end(),
+              [](const InitFontCandidate& a, const InitFontCandidate& b) {
+                if (a.best_case_delta != b.best_case_delta) {
+                  return a.best_case_delta < b.best_case_delta;
+                }
+                return a.condition < b.condition;
+              });
+  }
+
+  return absl::OkStatus();
+}
+
+StatusOr<std::optional<Merger::InitFontMove>> Merger::SelectInitFontBatchMove(
+    uint32_t init_font_size, double threshold, bool inert_only,
+    std::vector<InitFontCandidate>& candidates) {
+  std::optional<InitFontMove> move = std::nullopt;
+  size_t write = 0;
+  for (size_t i = 0; i < candidates.size(); ++i) {
+    InitFontCandidate& candidate = candidates[i];
+    if (inert_only && !candidate.is_inert) {
+      if (write != i) {
+        candidates[write] = std::move(candidate);
+      }
+      ++write;
+      continue;
+    }
+
+    double delta = TRY(CandidateMerge::ComputeInitFontCostDelta(
+        *this, init_font_size, candidate.condition, candidate.glyphs,
+        candidate.probability, candidate.patch_size,
+        candidate.smallest_size_increase));
+    if (delta < threshold) {
+      if (!move.has_value()) {
+        move = InitFontMove{};
+      }
+      move->cost_delta += delta;
+      move->glyphs.union_set(candidate.glyphs);
+    } else {
+      if (write != i) {
+        candidates[write] = std::move(candidate);
+      }
+      ++write;
+    }
+  }
+  candidates.erase(candidates.begin() + write, candidates.end());
+  return move;
+}
+
+StatusOr<std::optional<Merger::InitFontMove>>
+Merger::SelectInitFontSingleMove(uint32_t init_font_size, double threshold,
+                                   std::vector<InitFontCandidate>& candidates) {
+  double lowest_delta = threshold;
+  std::optional<size_t> best_index = std::nullopt;
+  for (size_t i = 0; i < candidates.size(); ++i) {
+    InitFontCandidate& candidate = candidates[i];
+    if (candidate.best_case_delta >= lowest_delta) {
+      // Candidates are sorted ascending by best_case_delta, so no later
+      // candidate can beat lowest_delta.
+      break;
+    }
+
+    double delta = TRY(CandidateMerge::ComputeInitFontCostDelta(
+        *this, init_font_size, candidate.condition, candidate.glyphs,
+        candidate.probability, candidate.patch_size,
+        candidate.smallest_size_increase));
+    if (delta < lowest_delta) {
+      lowest_delta = delta;
+      best_index = i;
+    }
+  }
+
+  if (!best_index.has_value()) {
+    return std::nullopt;
+  }
+
+  InitFontMove move{
+      .glyphs = std::move(candidates[*best_index].glyphs),
+      .cost_delta = lowest_delta,
+  };
+  candidates.erase(candidates.begin() + *best_index);
+  return move;
 }
 
 StatusOr<SegmentSet> Merger::MoveSegmentsToInitFont(size_t profile_index) {
@@ -302,82 +428,63 @@ StatusOr<SegmentSet> Merger::MoveSegmentsToInitFont(size_t profile_index) {
           << profile_index << ").";
 
   SegmentSet inscope = TRY(InitFontApplyProbabilityThreshold(profile_index));
+  double threshold = *profile->init_font_merge_threshold;
+  bool batch_non_inert = absl::GetFlag(FLAGS_batch_non_inert_init_font_moves);
 
   // Init move processing works in two phases:
   //
-  // First is batch mode. In batch mode only inert segments are checked
-  // for move. Any segments that are below the threshold are moved to the
-  // init font in a single operation. Because inert segments are not
-  // expected to interact we can evaluate them against the current init font
-  // and move them together.
+  // First is checking inert conditions in batch mode. Any inert conditions
+  // below the threshold are moved to the init font in a single operation.
+  // Because inert segments do not interact we can evaluate them against the
+  // current init font and move them together.
   //
-  // Once batch processing has no more moves left, the processing switches
-  // to non-batch processing where all candidate conditions are checked
-  // and moved one at a time so each move sees the updated init font size.
+  // Once inert batch processing has no more moves left, processing moves on to
+  // the remaining (non-inert) candidate conditions, either in batch passes
+  // (when --batch_non_inert_init_font_moves is true) or one at a time so each
+  // move sees the updated init font size.
 
-  flat_hash_map<ift::common::GlyphSet, uint32_t> smallest_size_increases;
+  SegmentSet checked_segments;
+  std::vector<InitFontCandidate> candidates;
 
-  bool batch_mode = true;
+  bool inert_only = true;
   VLOG(0) << " batch checking inert segments for move to init font.";
   do {
     SegmentSet to_check = InitFontSegmentsToCheck(inscope);
+    SegmentSet new_segments = to_check;
+    new_segments.subtract(checked_segments);
+    if (!new_segments.empty()) {
+      TRYV(CollectInitFontCandidates(new_segments, checked_segments,
+                                     profile_index, threshold, candidates));
+      checked_segments.union_set(new_segments);
+    }
 
     uint32_t init_font_size =
         TRY(Context().patch_size_cache_for_init_font->GetPatchSize(
             Context().SegmentationInfo().InitFontGlyphs()));
 
-    double total_delta = 0.0;
-    double lowest_delta = *profile->init_font_merge_threshold;
-    std::optional<GlyphSet> glyphs_for_lowest = std::nullopt;
+    bool batch_mode = inert_only || batch_non_inert;
+    std::optional<InitFontMove> move =
+        batch_mode
+            ? TRY(SelectInitFontBatchMove(init_font_size, threshold, inert_only,
+                                          candidates))
+            : TRY(SelectInitFontSingleMove(init_font_size, threshold,
+                                           candidates));
 
-    btree_map<ActivationCondition, GlyphSet> conditions =
-        InitFontConditionsToCheck(to_check, batch_mode);
-
-    for (const auto& [condition, glyphs] : conditions) {
-      auto best_case_delta =
-          TRY(CandidateMerge::ComputeBestCaseInitFontCostDelta(
-              *this, condition, glyphs, profile_index));
-      if (best_case_delta >= lowest_delta) {
-        // Filter by best case first which is much faster to compute.
-        continue;
-      }
-
-      double delta = TRY(CandidateMerge::ComputeInitFontCostDelta(
-          *this, init_font_size, condition, glyphs, smallest_size_increases,
-          profile_index));
-
-      if (delta >= lowest_delta) {
-        continue;
-      }
-
-      if (batch_mode) {
-        // In batch mode we accept any merges under the threshold instead of
-        // finding the lowest.
-        if (!glyphs_for_lowest.has_value()) {
-          glyphs_for_lowest = GlyphSet{};
+    if (!move.has_value()) {
+      if (inert_only) {
+        inert_only = false;
+        if (batch_non_inert) {
+          VLOG(0) << " switching to batch checking non-inert conditions.";
+        } else {
+          VLOG(0) << " switching to checking individually.";
         }
-        total_delta += delta;
-        glyphs_for_lowest->union_set(glyphs);
-      } else {
-        lowest_delta = delta;
-        total_delta = delta;
-        glyphs_for_lowest = glyphs;
-      }
-    }
-
-    if (!glyphs_for_lowest.has_value()) {
-      if (batch_mode) {
-        // Batch mode processing done, move on to non-batch processing.
-        batch_mode = false;
-        VLOG(0) << " switching to checking individually.";
         continue;
-      } else {
-        // No more moves to make.
-        break;
       }
+      // No more moves to make.
+      break;
     }
 
-    TRYV(ApplyInitFontMove(*glyphs_for_lowest, total_delta));
+    TRYV(ApplyInitFontMove(move->glyphs, move->cost_delta));
   } while (true);
 
   VLOG(0) << "Initial font now has "

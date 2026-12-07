@@ -4,6 +4,8 @@
 #include <optional>
 #include <utility>
 
+#include "absl/flags/flag.h"
+#include "absl/flags/reflection.h"
 #include "gtest/gtest.h"
 #include "ift/common/bazel_data_file_resolver.h"
 #include "ift/common/font_data.h"
@@ -4552,6 +4554,48 @@ if (s4) then p0
 if ((s2 OR s3 OR s4)) then p1
 if ((s0 OR s1 OR s2 OR s3)) then p2
 if ((s0 OR s1 OR s2 OR s3) AND (s2 OR s3 OR s4)) then p3
+)");
+}
+
+TEST_F(ClosureGlyphSegmenterTest,
+       InitFontMerging_BatchNonInertFlagMovesLigatureInputsTogether) {
+  absl::FlagSaver flag_saver;
+  absl::SetFlag(&FLAGS_batch_non_inert_init_font_moves, true);
+
+  auto calculator = std::make_shared<MockProbabilityCalculator>(
+      std::vector<std::pair<Segment, double>>{
+          {{{'a'}}, 0.99},
+          {{{'f'}}, 0.65},
+          {{{'i'}}, 0.65},
+      });
+  ProbabilityProfile profile(calculator);
+  profile.init_font_merge_threshold = -10.0;
+  MergeStrategy strategy = MergeStrategy::CostBased(std::move(profile), 75, 1);
+
+  auto segmentation = CodepointToGlyphSegments(roboto.get(), {},
+                                               {{'a'}, {'f'}, {'i'}}, strategy);
+  ASSERT_TRUE(segmentation.ok()) << segmentation.status();
+
+  glyph_id_t gid_a = FontHelper::GetNominalGlyph(roboto.get(), 'a').value();
+  glyph_id_t gid_f = FontHelper::GetNominalGlyph(roboto.get(), 'f').value();
+  glyph_id_t gid_i = FontHelper::GetNominalGlyph(roboto.get(), 'i').value();
+  constexpr glyph_id_t gid_fi = 444;
+  constexpr glyph_id_t gid_ffi = 446;
+
+  EXPECT_EQ(segmentation->InitialFontSegment().codepoints,
+            (CodepointSet{'a', 'f', 'i'}));
+  EXPECT_TRUE(segmentation->InitialFontGlyphClosure().contains(gid_a));
+  EXPECT_TRUE(segmentation->InitialFontGlyphClosure().contains(gid_f));
+  EXPECT_TRUE(segmentation->InitialFontGlyphClosure().contains(gid_i));
+  EXPECT_FALSE(segmentation->InitialFontGlyphClosure().contains(gid_fi));
+  EXPECT_FALSE(segmentation->InitialFontGlyphClosure().contains(gid_ffi));
+
+  std::vector<SubsetDefinition> expected_segments = {{}, {'f'}, {'i'}};
+  EXPECT_EQ(segmentation->Segments(), expected_segments);
+  EXPECT_EQ(segmentation->ToString(),
+            R"(initial font: { gid0, gid69, gid74, gid77 }
+p0: { gid444, gid446 }
+if (s1 AND s2) then p0
 )");
 }
 

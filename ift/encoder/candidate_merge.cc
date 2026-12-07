@@ -267,11 +267,34 @@ StatusOr<double> CandidateMerge::ComputeInitFontCostDelta(
     size_t profile_index) {
   const auto* calculator =
       TRY(merger.SegmentProbabilityCalculator(profile_index));
+  double patch_probability = TRY(condition.Probability(*calculator));
+  uint32_t patch_size = TRY(
+      merger.Context().patch_size_cache_for_init_font->GetPatchSize(glyphs));
 
+  uint32_t smallest_size_increase = UINT32_MAX;
+  if (auto it = smallest_size_increases.find(glyphs);
+      it != smallest_size_increases.end()) {
+    smallest_size_increase = it->second;
+  }
+
+  double total_delta = TRY(ComputeInitFontCostDelta(
+      merger, existing_init_font_size, condition, glyphs, patch_probability,
+      patch_size, smallest_size_increase));
+  if (smallest_size_increase != UINT32_MAX) {
+    smallest_size_increases[glyphs] = smallest_size_increase;
+  }
+  return total_delta;
+}
+
+StatusOr<double> CandidateMerge::ComputeInitFontCostDelta(
+    Merger& merger, uint32_t existing_init_font_size,
+    const ActivationCondition& condition, const GlyphSet& glyphs,
+    double patch_probability, uint32_t patch_size,
+    uint32_t& smallest_size_increase) {
   // Brotli compression results can be a bit noisy and it's common to see very
   // different size increase (in both directions) for adding the same glyphs as
   // the base changes. So to help control some of this noise we use
-  // smallest_size_increases to track the smallest size increase we've seen for
+  // smallest_size_increase to track the smallest size increase we've seen for
   // moving a specific set of glyphs.
   VLOG(1) << "cost_delta for move of glyphs " << glyphs.ToString()
           << " (condition " << condition.ToString()
@@ -288,17 +311,13 @@ StatusOr<double> CandidateMerge::ComputeInitFontCostDelta(
 
   if (after >= existing_init_font_size) {
     init_increase = after - existing_init_font_size;
-    auto [it, _] = smallest_size_increases.emplace(glyphs, UINT32_MAX);
-    if (init_increase < it->second) {
-      it->second = init_increase;
+    if (init_increase < smallest_size_increase) {
+      smallest_size_increase = init_increase;
     } else {
-      init_increase = it->second;
+      init_increase = smallest_size_increase;
     }
   }
 
-  double patch_probability = TRY(condition.Probability(*calculator));
-  uint32_t patch_size = TRY(
-      merger.Context().patch_size_cache_for_init_font->GetPatchSize(glyphs));
   double per_request_overhead = merger.Strategy().NetworkOverheadCost();
   double total_delta = static_cast<double>(init_increase) -
                        patch_probability * (static_cast<double>(patch_size) +
@@ -311,21 +330,28 @@ StatusOr<double> CandidateMerge::ComputeInitFontCostDelta(
   return total_delta;
 }
 
+double CandidateMerge::ComputeBestCaseInitFontCostDelta(
+    const Merger& merger, double patch_probability, uint32_t patch_size) {
+  double best_case_reduction =
+      merger.Strategy().BestCaseSizeReductionFraction();
+  double per_request_overhead = merger.Strategy().NetworkOverheadCost();
+  return best_case_reduction * static_cast<double>(patch_size) -
+         patch_probability *
+             (static_cast<double>(patch_size) + per_request_overhead);
+}
+
 StatusOr<double> CandidateMerge::ComputeBestCaseInitFontCostDelta(
     Merger& merger, const ActivationCondition& condition,
     const GlyphSet& glyphs, size_t profile_index) {
   const auto* calculator =
       TRY(merger.SegmentProbabilityCalculator(profile_index));
 
-  double best_case_reduction =
-      merger.Strategy().BestCaseSizeReductionFraction();
-  double per_request_overhead = merger.Strategy().NetworkOverheadCost();
   double patch_probability = TRY(condition.Probability(*calculator));
-  double patch_size = TRY(
+  uint32_t patch_size = TRY(
       merger.Context().patch_size_cache_for_init_font->GetPatchSize(glyphs));
 
-  double cost_delta = best_case_reduction * patch_size -
-                      patch_probability * (patch_size + per_request_overhead);
+  double cost_delta =
+      ComputeBestCaseInitFontCostDelta(merger, patch_probability, patch_size);
 
   VLOG(1) << "best case cost_delta for move of glyphs " << glyphs.ToString()
           << " to the initial font = " << cost_delta;

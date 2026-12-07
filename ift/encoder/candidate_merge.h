@@ -173,9 +173,22 @@ struct CandidateMerge {
           smallest_size_increases,
       size_t profile_index = 0);
 
+  // Overload using precomputed `patch_probability` and `patch_size`, tracking
+  // the minimum observed init-font size increase in `smallest_size_increase`
+  // (initialized to `UINT32_MAX` by the caller).
+  static absl::StatusOr<double> ComputeInitFontCostDelta(
+      Merger& merger, uint32_t existing_init_font_size,
+      const ActivationCondition& condition, const ift::common::GlyphSet& glyphs,
+      double patch_probability, uint32_t patch_size,
+      uint32_t& smallest_size_increase);
+
   static absl::StatusOr<double> ComputeBestCaseInitFontCostDelta(
       Merger& merger, const ActivationCondition& condition,
       const ift::common::GlyphSet& glyphs, size_t profile_index = 0);
+
+  static double ComputeBestCaseInitFontCostDelta(const Merger& merger,
+                                                 double patch_probability,
+                                                 uint32_t patch_size);
 
   struct PatchMergeDetails {
     ActivationCondition condition_a;
