@@ -3468,6 +3468,249 @@ TEST_F(ClosureGlyphSegmenterTest, UnicodeRange_Woff2PatchSizeCostFunction) {
   }
 }
 
+TEST_F(ClosureGlyphSegmenterTest,
+       UnicodeRange_PostCutoffMergesInCodepointOrder) {
+  // 'y' and 'z' are high-probability above-cutoff segments that merge with
+  // each other to satisfy min_group_size = 2. The four low-probability
+  // post-cutoff segments have scrambled probability order: 'd' > 'a' > 'c' >
+  // 'b'.
+  // - In IFT mode, post-cutoff merging follows probability order:
+  //   {'d', 'a'} and {'c', 'b'}.
+  // - In UNICODE_RANGE mode, post-cutoff merging follows codepoint order:
+  //   {'a', 'b'} and {'c', 'd'}.
+  UnicodeFrequencies frequencies{
+      {{' ', ' '}, 10000},
+      {{'y', 'y'}, 9500},
+      {{'z', 'z'}, 9500},
+      {{'d', 'd'}, 4},
+      {{'a', 'a'}, 3},
+      {{'c', 'c'}, 2},
+      {{'b', 'b'}, 1},
+  };
+  MergeStrategy strategy = MergeStrategy::CostBased(
+      *ProbabilityProfile::Unigram(std::move(frequencies)), 75,
+      /*min_group_size=*/2);
+  strategy.SetOptimizationCutoffFraction(0.05);
+  strategy.SetUsePatchMerges(false);
+
+  std::vector<SubsetDefinition> inputs = {
+      {'y'}, {'z'}, {'d'}, {'a'}, {'c'}, {'b'},
+  };
+
+  auto non_empty_segments = [](const GlyphSegmentation& seg) {
+    absl::btree_set<CodepointSet> out;
+    for (const auto& s : seg.Segments()) {
+      if (!s.Empty()) {
+        out.insert(s.codepoints);
+      }
+    }
+    return out;
+  };
+
+  {
+    ClosureGlyphSegmenter ift_seg(0, 0, DEP_GRAPH_ONLY, resolver,
+                                  ift::config::IFT);
+    auto ift_result =
+        ift_seg.CodepointToGlyphSegments(roboto.get(), {}, inputs, strategy);
+    ASSERT_TRUE(ift_result.ok()) << ift_result.status();
+    EXPECT_EQ(non_empty_segments(*ift_result),
+              (absl::btree_set<CodepointSet>{
+                  {'y', 'z'}, {'a', 'd'}, {'b', 'c'}}));
+  }
+
+  {
+    ClosureGlyphSegmenter ur_seg(0, 0, DEP_GRAPH_ONLY, resolver,
+                                 ift::config::UNICODE_RANGE);
+    auto ur_result =
+        ur_seg.CodepointToGlyphSegments(roboto.get(), {}, inputs, strategy);
+    ASSERT_TRUE(ur_result.ok()) << ur_result.status();
+    EXPECT_EQ(non_empty_segments(*ur_result),
+              (absl::btree_set<CodepointSet>{
+                  {'y', 'z'}, {'a', 'b'}, {'c', 'd'}}));
+  }
+}
+
+TEST_F(ClosureGlyphSegmenterTest,
+       UnicodeRange_AboveCutoffFallsThroughToPostCutoffInCodepointOrder) {
+  auto non_empty_segments = [](const GlyphSegmentation& seg) {
+    absl::btree_set<CodepointSet> out;
+    for (const auto& s : seg.Segments()) {
+      if (!s.Empty()) {
+        out.insert(s.codepoints);
+      }
+    }
+    return out;
+  };
+
+  ClosureGlyphSegmenter ur_seg(0, 0, DEP_GRAPH_ONLY, resolver,
+                               ift::config::UNICODE_RANGE);
+
+  // Above-cutoff 'c' has no other above-cutoff partner, so it falls through to
+  // post-cutoff segments {'a', 'd', 'e'} and picks 'd' (first >= 'c').
+  {
+    UnicodeFrequencies frequencies{
+        {{' ', ' '}, 10000},
+        {{'c', 'c'}, 9500},
+        {{'a', 'a'}, 3},
+        {{'e', 'e'}, 2},
+        {{'d', 'd'}, 1},
+    };
+    MergeStrategy strategy = MergeStrategy::CostBased(
+        *ProbabilityProfile::Unigram(std::move(frequencies)), 75,
+        /*min_group_size=*/2);
+    strategy.SetOptimizationCutoffFraction(0.05);
+    strategy.SetUsePatchMerges(false);
+
+    auto result = ur_seg.CodepointToGlyphSegments(
+        roboto.get(), {}, {{'c'}, {'a'}, {'e'}, {'d'}}, strategy);
+    ASSERT_TRUE(result.ok()) << result.status();
+    EXPECT_EQ(non_empty_segments(*result),
+              (absl::btree_set<CodepointSet>{{'c', 'd'}, {'a', 'e'}}));
+  }
+
+  // Above-cutoff 'z' is larger than all post-cutoff segments {'a', 'b', 'd'},
+  // so codepoint lookup wraps around to 'a'.
+  {
+    UnicodeFrequencies frequencies{
+        {{' ', ' '}, 10000},
+        {{'z', 'z'}, 9500},
+        {{'d', 'd'}, 3},
+        {{'b', 'b'}, 2},
+        {{'a', 'a'}, 1},
+    };
+    MergeStrategy strategy = MergeStrategy::CostBased(
+        *ProbabilityProfile::Unigram(std::move(frequencies)), 75,
+        /*min_group_size=*/2);
+    strategy.SetOptimizationCutoffFraction(0.05);
+    strategy.SetUsePatchMerges(false);
+
+    auto result = ur_seg.CodepointToGlyphSegments(
+        roboto.get(), {}, {{'z'}, {'d'}, {'b'}, {'a'}}, strategy);
+    ASSERT_TRUE(result.ok()) << result.status();
+    EXPECT_EQ(non_empty_segments(*result),
+              (absl::btree_set<CodepointSet>{{'a', 'z'}, {'b', 'd'}}));
+  }
+}
+
+TEST_F(ClosureGlyphSegmenterTest, UnicodeRange_HeuristicMergesInCodepointOrder) {
+  auto non_empty_segments = [](const GlyphSegmentation& seg) {
+    absl::btree_set<CodepointSet> out;
+    for (const auto& s : seg.Segments()) {
+      if (!s.Empty()) {
+        out.insert(s.codepoints);
+      }
+    }
+    return out;
+  };
+
+  // Inert segments in scrambled input order. With min_group_size = 3:
+  // - In IFT mode, heuristic merging follows segment index order:
+  //   {'g', 'b', 'e'} and {'a', 'd', 'c'}.
+  // - In UNICODE_RANGE mode, heuristic merging follows codepoint order:
+  //   {'a', 'b', 'c'} and {'d', 'e', 'g'}.
+  std::vector<SubsetDefinition> inputs = {
+      {'g'}, {'b'}, {'e'}, {'a'}, {'d'}, {'c'},
+  };
+  MergeStrategy strategy =
+      MergeStrategy::Heuristic(0, UINT32_MAX, /*min_group_size=*/3);
+
+  {
+    ClosureGlyphSegmenter ift_seg(0, 0, DEP_GRAPH_ONLY, resolver,
+                                  ift::config::IFT);
+    auto ift_result =
+        ift_seg.CodepointToGlyphSegments(roboto.get(), {}, inputs, strategy);
+    ASSERT_TRUE(ift_result.ok()) << ift_result.status();
+    EXPECT_EQ(non_empty_segments(*ift_result),
+              (absl::btree_set<CodepointSet>{{'b', 'e', 'g'},
+                                             {'a', 'c', 'd'}}));
+  }
+
+  {
+    ClosureGlyphSegmenter ur_seg(0, 0, DEP_GRAPH_ONLY, resolver,
+                                 ift::config::UNICODE_RANGE);
+    auto ur_result =
+        ur_seg.CodepointToGlyphSegments(roboto.get(), {}, inputs, strategy);
+    ASSERT_TRUE(ur_result.ok()) << ur_result.status();
+    EXPECT_EQ(non_empty_segments(*ur_result),
+              (absl::btree_set<CodepointSet>{{'a', 'b', 'c'},
+                                             {'d', 'e', 'g'}}));
+  }
+
+  // Verify inert batching merges each codepoint-contiguous batch in a single
+  // TryNextMerge step.
+  {
+    std::vector<Segment> segments = {
+        {{'g'}}, {{'b'}}, {{'e'}}, {{'a'}}, {{'d'}}, {{'c'}},
+    };
+    auto context_or = SegmentationContext::InitializeSegmentationContext(
+        roboto.get(), {}, segments, DEP_GRAPH_ONLY, 0, 0, resolver,
+        ift::config::UNICODE_RANGE);
+    ASSERT_TRUE(context_or.ok()) << context_or.status();
+    std::shared_ptr<SegmentationContext> context = std::move(*context_or);
+
+    SegmentSet all_segments{0, 1, 2, 3, 4, 5};
+    Merger merger = *Merger::New(context, strategy, all_segments, all_segments);
+
+    auto modified = merger.TryNextMerge();
+    ASSERT_TRUE(modified.ok()) << modified.status();
+    ASSERT_TRUE(modified->has_value());
+    EXPECT_EQ((*modified)->base_segment, 3);  // 'a'
+    EXPECT_EQ((*modified)->segments, (SegmentSet{1, 3, 5}));  // 'b', 'a', 'c'
+    ASSERT_TRUE(context->ReprocessChanged(**modified).ok());
+
+    modified = merger.TryNextMerge();
+    ASSERT_TRUE(modified.ok()) << modified.status();
+    ASSERT_TRUE(modified->has_value());
+    EXPECT_EQ((*modified)->base_segment, 4);  // 'd'
+    EXPECT_EQ((*modified)->segments, (SegmentSet{0, 2, 4}));  // 'g', 'e', 'd'
+    ASSERT_TRUE(context->ReprocessChanged(**modified).ok());
+
+    modified = merger.TryNextMerge();
+    ASSERT_TRUE(modified.ok()) << modified.status();
+    EXPECT_FALSE(modified->has_value());
+  }
+}
+
+TEST_F(ClosureGlyphSegmenterTest,
+       UnicodeRange_HeuristicNonInertMergesInCodepointOrder) {
+  // 'f' and 'i' interact via the fi ligature (non-inert), while 'e', 'g', 'h',
+  // and 'j' are inert. Using Merger directly keeps 'f' and 'i' non-inert
+  // (as can happen across merge group boundaries), exercising both inert and
+  // non-inert candidate selection in codepoint order:
+  // {'e', 'f', 'g'} and {'h', 'i', 'j'}.
+  std::vector<Segment> segments = {
+      {{'i'}}, {{'g'}}, {{'f'}}, {{'e'}}, {{'h'}}, {{'j'}},
+  };
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
+      roboto.get(), {}, segments, DEP_GRAPH_ONLY, 0, 0, resolver,
+      ift::config::UNICODE_RANGE);
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
+
+  MergeStrategy strategy =
+      MergeStrategy::Heuristic(1, UINT32_MAX, /*min_group_size=*/3);
+  SegmentSet all_segments{0, 1, 2, 3, 4, 5};
+  Merger merger = *Merger::New(context, strategy, all_segments, all_segments);
+
+  while (true) {
+    auto modified = merger.TryNextMerge();
+    ASSERT_TRUE(modified.ok()) << modified.status();
+    if (!modified->has_value()) {
+      break;
+    }
+    ASSERT_TRUE(context->ReprocessChanged(**modified).ok());
+  }
+
+  absl::btree_set<CodepointSet> non_empty;
+  for (const auto& s : context->SegmentationInfo().Segments()) {
+    if (!s.Definition().Empty()) {
+      non_empty.insert(s.Definition().codepoints);
+    }
+  }
+  EXPECT_EQ(non_empty,
+            (absl::btree_set<CodepointSet>{{'e', 'f', 'g'}, {'h', 'i', 'j'}}));
+}
+
 TEST_F(ClosureGlyphSegmenterTest, UnicodeRange_TotalCosts) {
   UnicodeFrequencies frequencies{
       {{' ', ' '}, 100}, {{'a', 'a'}, 95}, {{'b', 'b'}, 50}, {{'c', 'c'}, 25},

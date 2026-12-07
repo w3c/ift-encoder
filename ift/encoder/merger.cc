@@ -137,6 +137,8 @@ StatusOr<std::optional<InvalidationSet>> Merger::TryNextMerge() {
         !all_pairs_merger_.ActiveSegmentsByProb().empty()) {
       base_segment_index =
           all_pairs_merger_.ActiveSegmentsByProb().begin()->segment_index;
+    } else if (!codepoint_ordered_segments_.empty()) {
+      base_segment_index = codepoint_ordered_segments_.begin()->segment_index;
     } else if (!candidate_segments_.empty()) {
       base_segment_index = *candidate_segments_.cbegin();
     } else {
@@ -460,6 +462,7 @@ Status Merger::ReassignInitSubset() {
   candidate_patch_merge_glyphs_ = std::nullopt;
   InvalidateExclusivePatchSizes();
   TRYV(InitOptimizationCutoff());
+  InitCodepointOrderedSegments();
   all_pairs_merger_ = AllPairsMerger();
   return absl::OkStatus();
 }
@@ -477,6 +480,23 @@ uint32_t Merger::AssignMergedSegment(segment_index_t base,
     }
   }
   all_pairs_merger_.AssignMergedSegment(*this, base, to_merge);
+  if (!codepoint_ordered_segments_.empty()) {
+    const auto& segments = context_->SegmentationInfo().Segments();
+    for (segment_index_t s : to_merge) {
+      if (IsCodepointOrderedSegment(s)) {
+        codepoint_ordered_segments_.erase(
+            CodepointOrderedSegment(segments.at(s), s));
+      }
+    }
+    if (IsCodepointOrderedSegment(base)) {
+      codepoint_ordered_segments_.erase(
+          CodepointOrderedSegment(segments.at(base), base));
+      if (!merged_segment.Definition().Empty()) {
+        codepoint_ordered_segments_.insert(
+            CodepointOrderedSegment(merged_segment, base));
+      }
+    }
+  }
   candidate_segments_.subtract(to_merge);
   candidate_segments_.insert(base);
   return Context().AssignMergedSegment(base, to_merge, merged_segment,
@@ -522,6 +542,23 @@ Status Merger::InitOptimizationCutoff() {
     }
   }
   return absl::OkStatus();
+}
+
+void Merger::InitCodepointOrderedSegments() {
+  codepoint_ordered_segments_.clear();
+  if (context_->GetTargetMode() != config::UNICODE_RANGE ||
+      strategy_.IsNone()) {
+    return;
+  }
+  const auto& segments = context_->SegmentationInfo().Segments();
+  auto start_it =
+      strategy_.UseCosts()
+          ? candidate_segments_.lower_bound(optimization_cutoff_segment_)
+          : candidate_segments_.begin();
+  for (auto it = start_it; it != candidate_segments_.end(); ++it) {
+    codepoint_ordered_segments_.insert(
+        CodepointOrderedSegment(segments.at(*it), *it));
+  }
 }
 
 StatusOr<segment_index_t> Merger::ComputeSegmentCutoff() const {
@@ -772,11 +809,33 @@ Status Merger::CollectExclusiveCandidateMerges(
     }
   }
   if (!smallest_candidate_merge.has_value()) {
-    for (auto it =
-             candidate_segments_.lower_bound(optimization_cutoff_segment_);
-         it != candidate_segments_.end(); ++it) {
-      if (!TRY(evaluate_candidate(*it))) {
-        break;
+    if (!codepoint_ordered_segments_.empty()) {
+      auto start_it = codepoint_ordered_segments_.lower_bound(
+          CodepointOrderedSegment(
+              context_->SegmentationInfo().Segments().at(base_segment_index),
+              0));
+      bool stopped = false;
+      for (auto it = start_it; it != codepoint_ordered_segments_.end(); ++it) {
+        if (!TRY(evaluate_candidate(it->segment_index))) {
+          stopped = true;
+          break;
+        }
+      }
+      if (!stopped && !smallest_candidate_merge.has_value()) {
+        for (auto it = codepoint_ordered_segments_.begin(); it != start_it;
+             ++it) {
+          if (!TRY(evaluate_candidate(it->segment_index))) {
+            break;
+          }
+        }
+      }
+    } else {
+      for (auto it =
+               candidate_segments_.lower_bound(optimization_cutoff_segment_);
+           it != candidate_segments_.end(); ++it) {
+        if (!TRY(evaluate_candidate(*it))) {
+          break;
+        }
       }
     }
   }
@@ -984,19 +1043,19 @@ bool Merger::CanMergeAsBaseSegment(segment_index_t base_segment_index,
            (base_features_only && !candidate_def.codepoints.empty()));
 }
 
-Merger::InertProbe Merger::CollectInertProbe(
+template <typename Iterator>
+Merger::InertProbe<Iterator> Merger::CollectInertProbe(
     segment_index_t base_segment_index, const SegmentSet& accepted_batch,
     const GlyphSet& accepted_glyphs,
-    const ift::common::CodepointSet& accepted_codepoints,
-    SegmentSet::const_iterator start_it, size_t max_to_add) const {
+    const ift::common::CodepointSet& accepted_codepoints, Iterator start_it,
+    Iterator end_it, size_t max_to_add) const {
   const auto& segments = context_->SegmentationInfo().Segments();
-  InertProbe probe{accepted_batch, accepted_glyphs, accepted_codepoints,
-                   start_it,       0,               false};
-  while (probe.next_it != candidate_segments_.end() &&
-         probe.added_count < max_to_add) {
-    segment_index_t candidate = *probe.next_it;
+  InertProbe<Iterator> probe{accepted_batch, accepted_glyphs,
+                             accepted_codepoints, start_it, 0, false};
+  while (probe.next_it != end_it && probe.added_count < max_to_add) {
+    segment_index_t candidate = SegmentIndexOf(*probe.next_it);
     if (!CanMergeAsBaseSegment(base_segment_index, candidate)) {
-      probe.next_it++;
+      ++probe.next_it;
       continue;
     }
     if (!context_->InertSegments().contains(candidate)) {
@@ -1008,14 +1067,15 @@ Merger::InertProbe Merger::CollectInertProbe(
         context_->glyph_groupings.ExclusiveGlyphs(candidate));
     probe.codepoints.union_set(segments.at(candidate).Definition().codepoints);
     probe.added_count++;
-    probe.next_it++;
+    ++probe.next_it;
   }
   return probe;
 }
 
+template <typename Iterator>
 StatusOr<SegmentSet> Merger::FindInertBatchToMerge(
     segment_index_t base_segment_index, const GlyphSet& base_glyphs,
-    uint32_t base_patch_size, SegmentSet::const_iterator& next_segment_it) {
+    uint32_t base_patch_size, Iterator& next_segment_it, Iterator end_it) {
   uint32_t min_patch_size = strategy_.PatchSizeMinBytes();
   uint32_t max_patch_size = strategy_.PatchSizeMaxBytes();
   uint32_t min_group_size = strategy_.MinimumGroupSize();
@@ -1033,15 +1093,15 @@ StatusOr<SegmentSet> Merger::FindInertBatchToMerge(
   size_t step = 1;
   bool searching_boundary = false;
 
-  while (next_segment_it != candidate_segments_.end()) {
+  while (next_segment_it != end_it) {
     if (static_cast<uint64_t>(accepted_size) + BEST_CASE_MERGE_SIZE_DELTA >
         max_patch_size) {
       break;
     }
 
-    InertProbe probe = CollectInertProbe(base_segment_index, accepted_batch,
-                                         accepted_glyphs, accepted_codepoints,
-                                         next_segment_it, step);
+    InertProbe<Iterator> probe = CollectInertProbe(
+        base_segment_index, accepted_batch, accepted_glyphs,
+        accepted_codepoints, next_segment_it, end_it, step);
     if (probe.added_count == 0) {
       next_segment_it = probe.next_it;
       break;
@@ -1062,7 +1122,7 @@ StatusOr<SegmentSet> Merger::FindInertBatchToMerge(
       accepted_codepoints = std::move(probe.codepoints);
       accepted_size = trial_size;
       next_segment_it = probe.next_it;
-      if (probe.hit_non_inert || next_segment_it == candidate_segments_.end()) {
+      if (probe.hit_non_inert || next_segment_it == end_it) {
         break;
       }
       step = searching_boundary ? std::max<size_t>(1, step / 2) : step * 2;
@@ -1089,8 +1149,10 @@ StatusOr<SegmentSet> Merger::FindInertBatchToMerge(
   return accepted_batch;
 }
 
-StatusOr<std::optional<InvalidationSet>> Merger::TryMergingABaseSegment(
-    segment_index_t base_segment_index) {
+template <typename Iterator>
+StatusOr<std::optional<InvalidationSet>> Merger::TryMergingABaseSegmentFrom(
+    segment_index_t base_segment_index, Iterator next_segment_it,
+    Iterator end_it) {
   const GlyphSet& base_glyphs =
       context_->glyph_groupings.ExclusiveGlyphs(base_segment_index);
   if (base_glyphs.empty()) {
@@ -1104,29 +1166,29 @@ StatusOr<std::optional<InvalidationSet>> Merger::TryMergingABaseSegment(
     return std::nullopt;
   }
 
-  auto next_segment_it = candidate_segments_.lower_bound(base_segment_index);
-  if (next_segment_it != candidate_segments_.end() &&
-      *next_segment_it == base_segment_index) {
-    next_segment_it++;
+  if (next_segment_it != end_it &&
+      SegmentIndexOf(*next_segment_it) == base_segment_index) {
+    ++next_segment_it;
   }
 
-  while (next_segment_it != candidate_segments_.end()) {
-    segment_index_t s = *next_segment_it;
+  while (next_segment_it != end_it) {
+    segment_index_t s = SegmentIndexOf(*next_segment_it);
     if (!CanMergeAsBaseSegment(base_segment_index, s)) {
-      next_segment_it++;
+      ++next_segment_it;
       continue;
     }
 
     SegmentSet segments_to_merge;
     if (context_->InertSegments().contains(s)) {
       segments_to_merge = TRY(FindInertBatchToMerge(
-          base_segment_index, base_glyphs, base_patch_size, next_segment_it));
+          base_segment_index, base_glyphs, base_patch_size, next_segment_it,
+          end_it));
       if (segments_to_merge.empty()) {
         continue;
       }
     } else {
       segments_to_merge = {s};
-      next_segment_it++;
+      ++next_segment_it;
     }
 
     auto modified = TRY(TryMerge(base_segment_index, segments_to_merge));
@@ -1138,6 +1200,21 @@ StatusOr<std::optional<InvalidationSet>> Merger::TryMergingABaseSegment(
   }
 
   return std::nullopt;
+}
+
+StatusOr<std::optional<InvalidationSet>> Merger::TryMergingABaseSegment(
+    segment_index_t base_segment_index) {
+  if (!codepoint_ordered_segments_.empty()) {
+    const auto& base_segment =
+        context_->SegmentationInfo().Segments().at(base_segment_index);
+    auto start_it = codepoint_ordered_segments_.lower_bound(
+        CodepointOrderedSegment(base_segment, base_segment_index));
+    return TryMergingABaseSegmentFrom(base_segment_index, start_it,
+                                      codepoint_ordered_segments_.end());
+  }
+  auto start_it = candidate_segments_.lower_bound(base_segment_index);
+  return TryMergingABaseSegmentFrom(base_segment_index, start_it,
+                                    candidate_segments_.end());
 }
 
 StatusOr<std::optional<InvalidationSet>> Merger::TryMergingACompositeCondition(
