@@ -4,8 +4,6 @@
 #include <optional>
 #include <utility>
 
-#include "absl/flags/flag.h"
-#include "absl/flags/reflection.h"
 #include "gtest/gtest.h"
 #include "ift/common/bazel_data_file_resolver.h"
 #include "ift/common/font_data.h"
@@ -4558,10 +4556,7 @@ if ((s0 OR s1 OR s2 OR s3) AND (s2 OR s3 OR s4)) then p3
 }
 
 TEST_F(ClosureGlyphSegmenterTest,
-       InitFontMerging_BatchNonInertFlagMovesLigatureInputsTogether) {
-  absl::FlagSaver flag_saver;
-  absl::SetFlag(&FLAGS_batch_non_inert_init_font_moves, true);
-
+       InitFontMerging_BatchesNonInertLigatureInputsTogether) {
   auto calculator = std::make_shared<MockProbabilityCalculator>(
       std::vector<std::pair<Segment, double>>{
           {{{'a'}}, 0.99},

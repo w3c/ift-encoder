@@ -6,8 +6,6 @@
 #include <optional>
 #include <vector>
 
-#include "absl/flags/flag.h"
-#include "absl/flags/reflection.h"
 #include "absl/status/status.h"
 #include "gtest/gtest.h"
 #include "ift/common/bazel_data_file_resolver.h"
@@ -3169,84 +3167,65 @@ TEST_F(CandidateMergeTest,
 }
 
 TEST_F(CandidateMergeTest,
-       MoveSegmentsToInitFont_NonInertIndividualVsBatched) {
+       MoveSegmentsToInitFont_NonInertMovesAreBatched) {
   glyph_id_t g_f = *FontHelper::GetNominalGlyph(roboto.get(), 'f');
   glyph_id_t g_i = *FontHelper::GetNominalGlyph(roboto.get(), 'i');
   constexpr glyph_id_t g_fi = 444;
   constexpr glyph_id_t g_ffi = 446;
 
-  auto run = [&](bool batch_non_inert) {
-    absl::FlagSaver flag_saver;
-    absl::SetFlag(&FLAGS_batch_non_inert_init_font_moves, batch_non_inert);
-
-    std::vector<Segment> segments = {
-        {{'f'}},
-        {{'i'}},
-    };
-    std::vector<std::pair<Segment, double>> probs = {
-        {{{'f'}}, 0.95},
-        {{{'i'}}, 0.90},
-    };
-
-    ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
-    auto context = *SegmentationContext::InitializeSegmentationContext(
-        roboto.get(), {'a'}, segments, segmenter.condition_analysis_mode(),
-        segmenter.brotli_quality(),
-        segmenter.init_font_merging_brotli_quality(), resolver);
-
-    ProbabilityProfile profile(
-        std::make_shared<MockProbabilityCalculator>(probs),
-        /*init_font_merge_threshold=*/-100.0);
-    Merger merger = *Merger::New(
-        context, MergeStrategy::CostBased(std::move(profile), 75, 1),
-        SegmentSet{0, 1}, SegmentSet{0, 1});
-
-    GlyphSet init_glyphs = context->SegmentationInfo().InitFontGlyphs();
-    GlyphSet after_f = init_glyphs;
-    after_f.insert(g_f);
-    GlyphSet after_i = init_glyphs;
-    after_i.insert(g_i);
-    GlyphSet after_f_i = after_f;
-    after_f_i.insert(g_i);
-
-    auto* cache = new RecordingPatchSizeCache();
-    cache->SetPatchSize(init_glyphs, 1000);
-    cache->SetPatchSize({g_f}, 100);
-    cache->SetPatchSize({g_i}, 100);
-    // Keep conjunctive ligature patch above threshold (-67.675 >= -100).
-    cache->SetPatchSize({g_fi, g_ffi}, 10);
-    // delta(f | init) = 40 - 0.95 * 175 = -126.25 (beats best_case(i) = -107.5)
-    cache->SetPatchSize(after_f, 1040);
-    // delta(i | init) = 45 - 0.90 * 175 = -112.50 (< -100)
-    cache->SetPatchSize(after_i, 1045);
-    // delta(i | init+f) = (1200 - 1040) - 0.90 * 175 = +2.50 (>= -100)
-    cache->SetPatchSize(after_f_i, 1200);
-    context->patch_size_cache_for_init_font.reset(cache);
-
-    EXPECT_TRUE(merger.MoveSegmentsToInitFont(0).ok());
-    return std::make_pair(
-        context->SegmentationInfo().InitFontGlyphs(),
-        std::make_pair(cache->WasQueried(after_i), context->InertSegments()));
+  std::vector<Segment> segments = {
+      {{'f'}},
+      {{'i'}},
+  };
+  std::vector<std::pair<Segment, double>> probs = {
+      {{{'f'}}, 0.95},
+      {{{'i'}}, 0.90},
   };
 
-  auto [individual_glyphs, individual_meta] = run(false);
-  EXPECT_TRUE(individual_glyphs.contains(g_f));
-  EXPECT_FALSE(individual_glyphs.contains(g_i));
-  // Early-break on best_case_delta skips evaluating {init, g_i} in pass 1.
-  EXPECT_FALSE(individual_meta.first);
-  EXPECT_TRUE(individual_meta.second.empty());
+  ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
+  auto context = *SegmentationContext::InitializeSegmentationContext(
+      roboto.get(), {'a'}, segments, segmenter.condition_analysis_mode(),
+      segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
+      resolver);
 
-  auto [batched_glyphs, batched_meta] = run(true);
-  EXPECT_TRUE(batched_glyphs.contains(g_f));
-  EXPECT_TRUE(batched_glyphs.contains(g_i));
-  EXPECT_TRUE(batched_meta.first);
+  ProbabilityProfile profile(
+      std::make_shared<MockProbabilityCalculator>(probs),
+      /*init_font_merge_threshold=*/-100.0);
+  Merger merger = *Merger::New(
+      context, MergeStrategy::CostBased(std::move(profile), 75, 1),
+      SegmentSet{0, 1}, SegmentSet{0, 1});
+
+  GlyphSet init_glyphs = context->SegmentationInfo().InitFontGlyphs();
+  GlyphSet after_f = init_glyphs;
+  after_f.insert(g_f);
+  GlyphSet after_i = init_glyphs;
+  after_i.insert(g_i);
+  GlyphSet after_f_i = after_f;
+  after_f_i.insert(g_i);
+
+  auto* cache = new RecordingPatchSizeCache();
+  cache->SetPatchSize(init_glyphs, 1000);
+  cache->SetPatchSize({g_f}, 100);
+  cache->SetPatchSize({g_i}, 100);
+  // Keep conjunctive ligature patch above threshold (-67.675 >= -100).
+  cache->SetPatchSize({g_fi, g_ffi}, 10);
+  // delta(f | init) = 40 - 0.95 * 175 = -126.25
+  cache->SetPatchSize(after_f, 1040);
+  // delta(i | init) = 45 - 0.90 * 175 = -112.50 (< -100)
+  cache->SetPatchSize(after_i, 1045);
+  // delta(i | init+f) = (1200 - 1040) - 0.90 * 175 = +2.50 (>= -100)
+  cache->SetPatchSize(after_f_i, 1200);
+  context->patch_size_cache_for_init_font.reset(cache);
+
+  ASSERT_TRUE(merger.MoveSegmentsToInitFont(0).ok());
+  EXPECT_TRUE(context->InertSegments().empty());
+  EXPECT_TRUE(context->SegmentationInfo().InitFontGlyphs().contains(g_f));
+  EXPECT_TRUE(context->SegmentationInfo().InitFontGlyphs().contains(g_i));
+  EXPECT_TRUE(cache->WasQueried(after_i));
 }
 
 TEST_F(CandidateMergeTest,
-       MoveSegmentsToInitFont_InertStillBatchedWhenNonInertFlagDisabled) {
-  absl::FlagSaver flag_saver;
-  absl::SetFlag(&FLAGS_batch_non_inert_init_font_moves, false);
-
+       MoveSegmentsToInitFont_InertMovesAreBatched) {
   std::vector<Segment> segments = {
       {{'b'}},
       {{'c'}},
@@ -3289,7 +3268,7 @@ TEST_F(CandidateMergeTest,
   cache->SetPatchSize(after_b, 1040);
   cache->SetPatchSize(after_c, 1045);
   // Would fail if checked sequentially after moving g_b, so both moving proves
-  // Phase 1 inert batching remains active with the flag set to false.
+  // Phase 1 inert batching evaluates candidates against the same init font.
   cache->SetPatchSize(after_b_c, 1200);
   context->patch_size_cache_for_init_font.reset(cache);
 

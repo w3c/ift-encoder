@@ -6,7 +6,6 @@
 #include <optional>
 #include <vector>
 
-#include "absl/flags/declare.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "ift/common/int_set.h"
@@ -19,8 +18,6 @@
 #include "ift/encoder/types.h"
 #include "ift/freq/probability_calculator.h"
 #include "ift/freq/segment_probability_cache.h"
-
-ABSL_DECLARE_FLAG(bool, batch_non_inert_init_font_moves);
 
 namespace ift::encoder {
 
@@ -386,10 +383,6 @@ class Merger {
 
   absl::StatusOr<std::optional<InitFontMove>> SelectInitFontBatchMove(
       uint32_t init_font_size, double threshold, bool inert_only,
-      std::vector<InitFontCandidate>& candidates);
-
-  absl::StatusOr<std::optional<InitFontMove>> SelectInitFontSingleMove(
-      uint32_t init_font_size, double threshold,
       std::vector<InitFontCandidate>& candidates);
 
   // Stores the broader complete segmentation.
