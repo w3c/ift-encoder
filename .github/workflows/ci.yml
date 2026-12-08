@@ -14,9 +14,9 @@ jobs:
           mv bazelisk-linux-amd64 "${GITHUB_WORKSPACE}/bin/bazel"
           chmod +x "${GITHUB_WORKSPACE}/bin/bazel"
 
-      - name: Test (Default Build)
+      - name: Test (Optimized Build with Asserts)
         run: |
-          "${GITHUB_WORKSPACE}/bin/bazel" test ... --test_output=all
+          "${GITHUB_WORKSPACE}/bin/bazel" test --config=dbg_opt ... --test_output=all
 
       - name: Test (Optimized Build)
         run: |
@@ -33,7 +33,7 @@ jobs:
           brew install bazelisk
 
       - name: Run Tests
-        run: bazel test ... --test_output=all
+        run: bazel test --config=dbg_opt ... --test_output=all
     
   check_formatting:
     name: Check Formatting

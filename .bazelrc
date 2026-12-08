@@ -35,3 +35,11 @@ test:msan --copt -O2
 test:msan --copt -g
 test:msan --copt -fno-omit-frame-pointer
 test:msan --linkopt -fsanitize=memory
+
+# Optimized build with debug assertions enabled (no -DNDEBUG).
+# To use it:
+# bazel test --config dbg_opt ...
+build:dbg_opt --compilation_mode=fastbuild
+build:dbg_opt --copt=-O2
+build:dbg_opt --@rules_rust//rust/settings:extra_rustc_flag=-Copt-level=2
+build:dbg_opt --@rules_rust//rust/settings:extra_rustc_flag=-Cdebug-assertions=on
