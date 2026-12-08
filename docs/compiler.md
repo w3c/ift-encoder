@@ -199,19 +199,13 @@ When explicit `initial_glyphs` is configured in mixed mode, `CutSubset` separate
 table construction:
 
 1. Non-outline tables (`cmap`, `hmtx`, `GSUB`, `GPOS`, etc.) are subsetted via HarfBuzz closure of the node's subset
-   definition (including `HB_SUBSET_FLAGS_RETAIN_GIDS` and `HB_SUBSET_FLAGS_RETAIN_NUM_GLYPHS`).
-2. `glyf`/`loca` and `CFF ` are extracted via an outline-only HarfBuzz subset call (`CutOutlineSubsetFaceBuilder`) on a
-   zero-copy face view with non-outline closure tables (`cmap`, `GSUB`, `GPOS`, `GDEF`, `MATH`, `COLR`, `CPAL`, `VARC`)
-   removed and dropped, configured with `HB_SUBSET_FLAGS_NO_LAYOUT_CLOSURE | HB_SUBSET_FLAGS_NO_BIDI_CLOSURE |
-   HB_SUBSET_FLAGS_RETAIN_GIDS | HB_SUBSET_FLAGS_RETAIN_NUM_GLYPHS` (and `HB_SUBSET_FLAGS_NOTDEF_OUTLINE` only when GID 0
-   is included). Composite components in `glyf`/`CFF ` remain closured so composite initial glyphs render immediately.
-   The extracted `glyf`, `loca`, or `CFF ` tables are transplanted onto the node face, and `head.indexToLocFormat` is
-   synced to match `loca`.
+   definition.
+2. `glyf`/`loca` and `CFF ` are extracted via an outline-only HarfBuzz subset call on a zero-copy face view with
+   non-outline closure tables  removed and dropped. Composite components in `glyf`/`CFF ` remain closured so
+   composite initial glyphs render immediately. The extracted `glyf`, `loca`, or `CFF ` tables are transplanted onto
+   the node face, and `head.indexToLocFormat` is synced to match `loca`.
 3. Variable outline tables (`gvar` step 2 in `GenerateBaseGvar` and `CFF2` in `GenerateBaseCff2`) likewise populate only
    `initial_glyphs`.
-
-`Compiler::CutMixedModeInitSubset` exposes this same separated subsetting path so `ClosureGlyphSegmenter::TotalCosts`
-computes accurate mixed-mode initial font sizes.
 
 #### gvar special casing
 

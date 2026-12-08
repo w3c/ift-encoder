@@ -158,33 +158,31 @@ having them always loaded.
 
 The initial font state ([`InitialFont`](../ift/encoder/initial_font.h)) separates three concerns:
 
-1. **Frozen Closure Baseline (`closed_input_definition_`)**: Computed once from `SegmenterConfig.initial_segment`
-   (plus default layout features) using full `ExpandClosure`. The dependency graph and `DependencyClosure`
-   treat only this baseline as always-true and are never invalidated or recomputed when optimization moves
-   additional glyphs or segments into the initial font.
-2. **Mutable Glyph-Keyed Initial Glyphs (`initial_glyphs`)**: Initialized to the closed input glyphs (and any
-   initially always-true glyphs) and extended directly during initial font merging without closure expansion.
-3. **Mutable Table-Keyed Initial Coverage (`initial_codepoints`, `initial_features`)**: Populated from
-   `closed_input_definition_` and extended selectively for promoted segments after patch moves finish.
+1. **Frozen Closure Baseline**: Computed once from the initial segment
+   (plus default layout features), and expanded via subsetting closure. The dependency graph
+   treats this baseline as always present (node condition is `true`) since it has been fully closed.
+2. **Mutable Glyph-Keyed Initial Glyphs**: Initialized to the closed input glyphs (and any
+   initially always-true glyphs) and extended directly during initial font merging without further closure expansion.
+3. **Mutable Table-Keyed Initial Coverage**: Populated from
+   the base line and extended selectively for promoted segments after patch moves finish.
 
-For each frequency data set that configures an `initial_font_merge_threshold`, patches involving segments above
-that profile's probability threshold are evaluated (first in batch mode over inert unitary patches, then
-individually by lowest cost delta) to see if moving the patch's glyph set $G$ into `initial_glyphs` reduces
-expected transfer cost:
+For each frequency data set that configures an initial font merging threshold, patches involving segments above
+that profile's probability threshold are evaluated to see if moving the patch's glyph set into the initial font
+reduces expected transfer cost:
 
 $$\Delta \text{cost} = \Delta \text{init\_size} - P_m(c) \times (\text{size}(G) + k)$$
 
 where $\Delta \text{init\_size} = \max(0, \text{size}(G_{\text{init}} \cup G) - \text{size}(G_{\text{init}}))$
 (damped across retries by tracking the smallest observed size increase to avoid Brotli noise). Moving an accepted
-patch adds $G$ directly into `initial_glyphs` and drops the patch from the segmentation without modifying
+patch adds $G$ directly into initial glyphs and drops the patch from the segmentation without modifying
 any remaining patch's glyph set or activation condition. Consequently, conjunctive conditions such as `(s_f AND s_i)`
 for the `fi` ligature or `(s_a AND s_smcp)` for small caps are preserved instead of weakening to `(s_i)` or `(s_smcp)`.
 High-probability empty-outline glyph patches (such as spaces) remain eligible during initial font moves before
 any remaining unmoved empty glyphs are excluded from target patches.
 
 After patch moves and empty-glyph exclusion complete for an opted-in profile, segments passing that profile's
-probability threshold that appear in the dependency condition of at least one glyph in `initial_glyphs` are
-checked for promotion into `initial_codepoints` / `initial_features`. A candidate segment $s$ is promoted iff no
+probability threshold that appear in the dependency condition of at least one initial glyph are
+checked for promotion into the initial definition. A candidate segment $s$ is promoted iff no
 remaining patch condition $c$ is satisfied by $s$ alone (every clause in $c$ contains $s$). This blocks promotion
 for segments with an unmoved exclusive patch `if (s)` or unmoved disjunctive patch `if (s OR s_2)`, while
 allowing segments whose only remaining patches are conjunctive (such as `if (s_f AND s_i)` or `if (s_a AND s_smcp)`)
