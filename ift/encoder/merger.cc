@@ -29,9 +29,6 @@ using ift::common::SegmentSet;
 ABSL_FLAG(bool, record_merged_size_reductions, false,
           "When enabled the merger will record the percent size reductions of "
           "each assessed merge.");
-ABSL_FLAG(bool, batch_non_inert_init_font_moves, false,
-          "When enabled, MoveSegmentsToInitFont batches non-inert condition "
-          "moves per pass instead of moving them one at a time.");
 
 namespace ift::encoder {
 
@@ -381,41 +378,6 @@ StatusOr<std::optional<Merger::InitFontMove>> Merger::SelectInitFontBatchMove(
   return move;
 }
 
-StatusOr<std::optional<Merger::InitFontMove>>
-Merger::SelectInitFontSingleMove(uint32_t init_font_size, double threshold,
-                                   std::vector<InitFontCandidate>& candidates) {
-  double lowest_delta = threshold;
-  std::optional<size_t> best_index = std::nullopt;
-  for (size_t i = 0; i < candidates.size(); ++i) {
-    InitFontCandidate& candidate = candidates[i];
-    if (candidate.best_case_delta >= lowest_delta) {
-      // Candidates are sorted ascending by best_case_delta, so no later
-      // candidate can beat lowest_delta.
-      break;
-    }
-
-    double delta = TRY(CandidateMerge::ComputeInitFontCostDelta(
-        *this, init_font_size, candidate.condition, candidate.glyphs,
-        candidate.probability, candidate.patch_size,
-        candidate.smallest_size_increase));
-    if (delta < lowest_delta) {
-      lowest_delta = delta;
-      best_index = i;
-    }
-  }
-
-  if (!best_index.has_value()) {
-    return std::nullopt;
-  }
-
-  InitFontMove move{
-      .glyphs = std::move(candidates[*best_index].glyphs),
-      .cost_delta = lowest_delta,
-  };
-  candidates.erase(candidates.begin() + *best_index);
-  return move;
-}
-
 StatusOr<SegmentSet> Merger::MoveSegmentsToInitFont(size_t profile_index) {
   const auto* profile = TRY(strategy_.GetProbabilityProfile(profile_index));
   if (!profile->init_font_merge_threshold.has_value()) {
@@ -429,7 +391,6 @@ StatusOr<SegmentSet> Merger::MoveSegmentsToInitFont(size_t profile_index) {
 
   SegmentSet inscope = TRY(InitFontApplyProbabilityThreshold(profile_index));
   double threshold = *profile->init_font_merge_threshold;
-  bool batch_non_inert = absl::GetFlag(FLAGS_batch_non_inert_init_font_moves);
 
   // Init move processing works in two phases:
   //
@@ -439,9 +400,7 @@ StatusOr<SegmentSet> Merger::MoveSegmentsToInitFont(size_t profile_index) {
   // current init font and move them together.
   //
   // Once inert batch processing has no more moves left, processing moves on to
-  // the remaining (non-inert) candidate conditions, either in batch passes
-  // (when --batch_non_inert_init_font_moves is true) or one at a time so each
-  // move sees the updated init font size.
+  // the remaining (non-inert) candidate conditions in batch passes.
 
   SegmentSet checked_segments;
   std::vector<InitFontCandidate> candidates;
@@ -462,22 +421,13 @@ StatusOr<SegmentSet> Merger::MoveSegmentsToInitFont(size_t profile_index) {
         TRY(Context().patch_size_cache_for_init_font->GetPatchSize(
             Context().SegmentationInfo().InitFontGlyphs()));
 
-    bool batch_mode = inert_only || batch_non_inert;
-    std::optional<InitFontMove> move =
-        batch_mode
-            ? TRY(SelectInitFontBatchMove(init_font_size, threshold, inert_only,
-                                          candidates))
-            : TRY(SelectInitFontSingleMove(init_font_size, threshold,
-                                           candidates));
+    std::optional<InitFontMove> move = TRY(SelectInitFontBatchMove(
+        init_font_size, threshold, inert_only, candidates));
 
     if (!move.has_value()) {
       if (inert_only) {
         inert_only = false;
-        if (batch_non_inert) {
-          VLOG(0) << " switching to batch checking non-inert conditions.";
-        } else {
-          VLOG(0) << " switching to checking individually.";
-        }
+        VLOG(0) << " switching to batch checking non-inert conditions.";
         continue;
       }
       // No more moves to make.
