@@ -1,5 +1,9 @@
 common --cxxopt='-std=c++20'
 
+# Needed to build on a Mac that has the Command Line Tools but not the full Xcode:
+common --enable_platform_specific_config
+build:macos --macos_minimum_os=10.15
+
 # Address sanitizer
 # To use it:
 # bazel build --config asan
