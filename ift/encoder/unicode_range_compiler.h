@@ -67,6 +67,7 @@ class UnicodeRangeCompiler {
   static std::string FormatUnicodeRange(
       const ift::common::CodepointSet& codepoints);
   static std::string ExtractFontFamily(hb_face_t* face);
+  static std::string EscapeCssString(absl::string_view input);
 
  private:
   ift::common::hb_face_unique_ptr face_;

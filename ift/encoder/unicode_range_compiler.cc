@@ -11,6 +11,7 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_join.h"
+#include "absl/strings/string_view.h"
 #include "hb-ot.h"
 #include "hb-subset.h"
 #include "hb.h"
@@ -151,6 +152,20 @@ std::string UnicodeRangeCompiler::ExtractFontFamily(hb_face_t* face) {
   return "font";
 }
 
+std::string UnicodeRangeCompiler::EscapeCssString(absl::string_view input) {
+  std::string out;
+  out.reserve(input.size());
+  for (unsigned char c : input) {
+    if (c <= 0x1F || c == 0x7F || c == '\'' || c == '"' || c == '\\' ||
+        c == '<' || c == '>') {
+      absl::StrAppendFormat(&out, "\\%x ", c);
+    } else {
+      out.push_back(static_cast<char>(c));
+    }
+  }
+  return out;
+}
+
 StatusOr<UnicodeRangeCompiler::Encoding> UnicodeRangeCompiler::Compile() const {
   if (face_.get() == nullptr) {
     return absl::FailedPreconditionError("Input font face is not set.");
@@ -164,6 +179,7 @@ StatusOr<UnicodeRangeCompiler::Encoding> UnicodeRangeCompiler::Compile() const {
 
   std::string family =
       font_family_.empty() ? ExtractFontFamily(face_.get()) : font_family_;
+  std::string escaped_family = EscapeCssString(family);
   std::string ext = woff2_encode_ ? ".woff2" : ".ttf";
   std::string format_str = woff2_encode_ ? "woff2" : "truetype";
 
@@ -222,8 +238,9 @@ StatusOr<UnicodeRangeCompiler::Encoding> UnicodeRangeCompiler::Compile() const {
     if (!result.css.empty()) {
       absl::StrAppend(&result.css, "\n");
     }
-    absl::StrAppend(&result.css, "@font-face {\n", "  font-family: '", family,
-                    "';\n", "  src: url('", filename, "') format('", format_str,
+    absl::StrAppend(&result.css, "@font-face {\n", "  font-family: '",
+                    escaped_family, "';\n", "  src: url('",
+                    EscapeCssString(filename), "') format('", format_str,
                     "');\n",
                     "  unicode-range: ", FormatUnicodeRange(segment.codepoints),
                     ";\n", "}\n");
