@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <list>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -71,10 +72,16 @@ class LruCache {
   // value entry, or inserts a new default value and returns reference if one
   // doesn't exist yet.
   //
-  // Moves the accessed/inserted item to the front of the LRU list.
+  // Moves the accessed/inserted item to the front of the LRU list. When
+  // max_size() == 0, returns a reference to a fresh default-constructed value
+  // without inserting into the cache.
   Value& operator[](const Key& key) {
     if (Value* existing = Find(key); existing != nullptr) {
       return *existing;
+    }
+
+    if (max_size_ == 0) {
+      return zero_capacity_value_.emplace();
     }
 
     if (list_.size() >= max_size_) {
@@ -92,6 +99,7 @@ class LruCache {
   void clear() {
     map_.clear();
     list_.clear();
+    zero_capacity_value_.reset();
   }
 
   size_t size() const { return map_.size(); }
@@ -122,6 +130,7 @@ class LruCache {
   uint64_t hit_count_ = 0;
   uint64_t total_count_ = 0;
   uint64_t eviction_count_ = 0;
+  std::optional<Value> zero_capacity_value_;
 };
 
 }  // namespace ift::common
