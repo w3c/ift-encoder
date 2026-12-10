@@ -16,7 +16,7 @@ class BinaryDiff {
   // it into binary b.
   virtual absl::Status Diff(const FontData& font_base,
                             const FontData& font_derived,
-                            FontData* patch /* OUT */) const = 0;
+                            FontData* patch /* OUT */) = 0;
 };
 
 }  // namespace ift::common

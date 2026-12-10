@@ -14,7 +14,7 @@ class MockBinaryDiff : public BinaryDiff {
   MOCK_METHOD(absl::Status, Diff,
               (const FontData& font_base, const FontData& font_derived,
                FontData* patch /* OUT */),
-              (const override));
+              (override));
 };
 
 }  // namespace ift::common

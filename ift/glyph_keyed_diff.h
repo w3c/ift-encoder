@@ -23,7 +23,7 @@ class GlyphKeyedDiff {
         brotli_diff_(quality) {}
 
   absl::StatusOr<ift::common::FontData> CreatePatch(
-      const ift::common::IntSet& gids) const;
+      const ift::common::IntSet& gids);
 
  private:
   absl::StatusOr<ift::common::FontData> CreateDataStream(

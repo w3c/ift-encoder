@@ -57,9 +57,9 @@ using TableDiffCache =
 /* Creates a per table brotli binary diff of two fonts. */
 class TableKeyedDiff : public ift::common::BinaryDiff {
  public:
-  explicit TableKeyedDiff(
-      ift::common::CompatId base_compat_id, TableDiffCache* cache = nullptr,
-      const ift::common::BrotliBinaryDiff* binary_diff = nullptr)
+  explicit TableKeyedDiff(ift::common::CompatId base_compat_id,
+                          TableDiffCache* cache = nullptr,
+                          ift::common::BrotliBinaryDiff* binary_diff = nullptr)
       : default_binary_diff_(11),
         binary_diff_(binary_diff),
         base_compat_id_(base_compat_id),
@@ -68,7 +68,7 @@ class TableKeyedDiff : public ift::common::BinaryDiff {
   TableKeyedDiff(ift::common::CompatId base_compat_id,
                  std::initializer_list<const char*> excluded_tags,
                  TableDiffCache* cache = nullptr,
-                 const ift::common::BrotliBinaryDiff* binary_diff = nullptr)
+                 ift::common::BrotliBinaryDiff* binary_diff = nullptr)
       : default_binary_diff_(11),
         binary_diff_(binary_diff),
         base_compat_id_(base_compat_id),
@@ -83,7 +83,7 @@ class TableKeyedDiff : public ift::common::BinaryDiff {
                  absl::btree_set<std::string> excluded_tags,
                  absl::btree_set<std::string> replaced_tags,
                  TableDiffCache* cache = nullptr,
-                 const ift::common::BrotliBinaryDiff* binary_diff = nullptr)
+                 ift::common::BrotliBinaryDiff* binary_diff = nullptr)
       : default_binary_diff_(11),
         binary_diff_(binary_diff),
         base_compat_id_(base_compat_id),
@@ -96,7 +96,7 @@ class TableKeyedDiff : public ift::common::BinaryDiff {
 
   absl::Status Diff(const ift::common::FontData& font_base,
                     const ift::common::FontData& font_derived,
-                    ift::common::FontData* patch /* OUT */) const override;
+                    ift::common::FontData* patch /* OUT */) override;
 
  private:
   void AddAllMatching(const absl::flat_hash_set<hb_tag_t>& tags,
@@ -106,7 +106,7 @@ class TableKeyedDiff : public ift::common::BinaryDiff {
       const absl::flat_hash_set<hb_tag_t>& after) const;
 
   ift::common::BrotliBinaryDiff default_binary_diff_;
-  const ift::common::BrotliBinaryDiff* binary_diff_ = nullptr;
+  ift::common::BrotliBinaryDiff* binary_diff_ = nullptr;
   ift::common::CompatId base_compat_id_;
   absl::btree_set<std::string> excluded_tags_;
   absl::btree_set<std::string> replaced_tags_;

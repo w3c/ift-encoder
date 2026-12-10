@@ -2,10 +2,10 @@
 
 #include <utility>
 
-#include "absl/log/log.h"
 #include "absl/strings/string_view.h"
 #include "brotli/shared_brotli_encoder.h"
 #include "c/enc/command.h"
+#include "ift/common/try.h"
 
 using absl::Span;
 using absl::Status;
@@ -228,14 +228,6 @@ Status BrotliStream::insert_compressed_with_partial_dict(
   // the regular brotli encoder which will start byte aligned.
   byte_align();
 
-  DictionaryPointer dictionary(nullptr, nullptr);
-  if (partial_dict.size() > 0) {
-    dictionary = SharedBrotliEncoder::CreateDictionary(partial_dict);
-    if (!dictionary) {
-      return absl::InternalError("Failed to create brotli dictionary.");
-    }
-  }
-
   // dictionary_size is added to the stream offset so that static dictionary
   // references (which are window + dictionary size + static word id) will be
   // created with the right distance.
@@ -250,17 +242,15 @@ Status BrotliStream::insert_compressed_with_partial_dict(
     return absl::InternalError("stream offset exceeds window size.");
   }
 
-  EncoderStatePointer state = create_encoder(stream_offset, dictionary.get());
-  if (!state) {
-    return absl::InternalError("Failed to create brotli encoder.");
+  SharedBrotliEncoder encoder;
+  if (partial_dict.size() > 0) {
+    TRYV(encoder.PrepareDictionary(partial_dict));
   }
 
-  bool result = SharedBrotliEncoder::CompressToSink(
+  TRYV(encoder.InitEncoder(5, 0, stream_offset, window_bits_));
+  TRYV(encoder.CompressToSink(
       absl::string_view((const char*)bytes.data(), bytes.size()), false,
-      state.get(), &buffer_.sink());
-  if (!result) {
-    return absl::InternalError("Failed to encode brotli binary patch.");
-  }
+      &buffer_.sink()));
 
   uncompressed_size_ += bytes.size();
   return absl::OkStatus();
@@ -279,25 +269,6 @@ void BrotliStream::end_stream() {
   buffer_.append_number(0b1, 1);  // ISLAST
   buffer_.append_number(0b1, 1);  // ISLASTEMPTY
   buffer_.pad_to_end_of_byte();
-}
-
-EncoderStatePointer BrotliStream::create_encoder(
-    unsigned stream_offset,
-    const BrotliEncoderPreparedDictionary* dictionary) const {
-  EncoderStatePointer state =
-      SharedBrotliEncoder::CreateEncoder(5, 0, stream_offset, dictionary);
-  if (!state) {
-    return state;
-  }
-
-  if (!BrotliEncoderSetParameter(state.get(), BROTLI_PARAM_LGWIN,
-                                 window_bits_)) {
-    LOG(WARNING) << "Failed to set brotli window size.";
-    state.reset();
-    return state;
-  }
-
-  return state;
 }
 
 bool BrotliStream::add_mlen(unsigned size) {

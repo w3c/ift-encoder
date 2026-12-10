@@ -1,6 +1,11 @@
+#include <type_traits>
+#include <utility>
+#include <vector>
+
 #include "absl/status/status.h"
 #include "absl/types/span.h"
 #include "brotli/brotli_arena.h"
+#include "brotli/shared_brotli_encoder.h"
 #include "gtest/gtest.h"
 #include "ift/common/brotli_binary_diff.h"
 #include "ift/common/brotli_binary_patch.h"
@@ -182,6 +187,23 @@ TEST(BrotliArenaTest, OversizedAllocationFallsBackToMalloc) {
   EXPECT_EQ(arena.offset(), 0);
 }
 
+TEST(BrotliArenaTest, MoveResetsMovedFromOffset) {
+  brotli::BrotliArena src(1024);
+  void* p = brotli::BrotliArena::Alloc(&src, 64);
+  ASSERT_NE(p, nullptr);
+  size_t prev_offset = src.offset();
+  EXPECT_GT(prev_offset, 0);
+
+  brotli::BrotliArena dst(std::move(src));
+  EXPECT_EQ(src.offset(), 0);
+  EXPECT_EQ(dst.offset(), prev_offset);
+
+  brotli::BrotliArena dst2(512);
+  dst2 = std::move(dst);
+  EXPECT_EQ(dst.offset(), 0);
+  EXPECT_EQ(dst2.offset(), prev_offset);
+}
+
 TEST_F(BrotliPatchingTest, DiffReusesArenaAcrossMultipleCalls) {
   EXPECT_EQ(diff_->arena().offset(), 0);
 
@@ -209,6 +231,64 @@ TEST_F(BrotliPatchingTest, DiffReusesArenaAcrossMultipleCalls) {
   EXPECT_EQ(diff11.arena().offset(), 0);
 
   EXPECT_EQ(Span<const char>(patch11_1), Span<const char>(patch11_2));
+}
+
+TEST_F(BrotliPatchingTest, SharedBrotliEncoderTakesAndReturnsArena) {
+  static_assert(!std::is_copy_constructible_v<brotli::SharedBrotliEncoder>);
+  static_assert(!std::is_copy_assignable_v<brotli::SharedBrotliEncoder>);
+  static_assert(!std::is_move_constructible_v<brotli::SharedBrotliEncoder>);
+  static_assert(!std::is_move_assignable_v<brotli::SharedBrotliEncoder>);
+
+  brotli::BrotliArena arena;
+  void* backing = brotli::BrotliArena::Alloc(&arena, 64);
+  ASSERT_NE(backing, nullptr);
+  arena.Reset();
+  EXPECT_EQ(arena.offset(), 0);
+
+  brotli::SharedBrotliEncoder encoder(std::move(arena));
+  EXPECT_EQ(arena.offset(), 0);
+
+  ASSERT_EQ(encoder.PrepareDictionary(subset_a_.span()), absl::OkStatus());
+  ASSERT_EQ(encoder.InitEncoder(11, subset_b_.size(), 0), absl::OkStatus());
+  std::vector<uint8_t> sink;
+  ASSERT_EQ(encoder.CompressToSink(subset_b_.str(), true, &sink),
+            absl::OkStatus());
+
+  auto returned = encoder.ReleaseArena();
+  ASSERT_TRUE(returned.has_value());
+  EXPECT_EQ(returned->offset(), 0);
+  EXPECT_EQ(brotli::BrotliArena::Alloc(&*returned, 64), backing);
+  returned->Reset();
+
+  EXPECT_FALSE(encoder.ReleaseArena().has_value());
+  EXPECT_TRUE(
+      absl::IsFailedPrecondition(encoder.PrepareDictionary(subset_a_.span())));
+  EXPECT_TRUE(
+      absl::IsFailedPrecondition(encoder.InitEncoder(11, subset_b_.size(), 0)));
+  EXPECT_TRUE(absl::IsFailedPrecondition(
+      encoder.CompressToSink(subset_b_.str(), true, &sink)));
+
+  FontData patch;
+  patch.copy(reinterpret_cast<const char*>(sink.data()), sink.size());
+  FontData patched;
+  EXPECT_EQ(patch_->Patch(subset_a_, patch, &patched), absl::OkStatus());
+  EXPECT_EQ(Span<const char>(patched), Span<const char>(subset_b_));
+}
+
+TEST_F(BrotliPatchingTest, SharedBrotliEncoderWithoutArena) {
+  brotli::SharedBrotliEncoder encoder;
+  ASSERT_EQ(encoder.PrepareDictionary(subset_a_.span()), absl::OkStatus());
+  ASSERT_EQ(encoder.InitEncoder(9, subset_b_.size(), 0), absl::OkStatus());
+  std::vector<uint8_t> sink;
+  ASSERT_EQ(encoder.CompressToSink(subset_b_.str(), true, &sink),
+            absl::OkStatus());
+  EXPECT_FALSE(encoder.ReleaseArena().has_value());
+
+  FontData patch;
+  patch.copy(reinterpret_cast<const char*>(sink.data()), sink.size());
+  FontData patched;
+  EXPECT_EQ(patch_->Patch(subset_a_, patch, &patched), absl::OkStatus());
+  EXPECT_EQ(Span<const char>(patched), Span<const char>(subset_b_));
 }
 
 }  // namespace ift::common
