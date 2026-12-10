@@ -91,8 +91,8 @@ int main(int argc, char** argv) {
       "If you don't want the config to contain an initial codepoint set, pass "
       "an empty file as the first argument.\n");
   absl::SetStderrThreshold(absl::LogSeverityAtLeast::kInfo);
-  absl::SetGlobalVLogLevel(absl::GetFlag(FLAGS_verbosity));
   auto args = absl::ParseCommandLine(argc, argv);
+  absl::SetGlobalVLogLevel(absl::GetFlag(FLAGS_verbosity));
   absl::InitializeLog();
 
   SegmentationPlan config;
