@@ -1158,6 +1158,8 @@ static StatusOr<bool> ExceedsMaxPatchSize(const Merger& merger,
                                           const SegmentSet& merged_segments,
                                           uint32_t& new_patch_size) {
   uint32_t max_patch_size = merger.Strategy().PatchSizeMaxBytes();
+  const bool unicode_range_mode =
+      merger.Context().GetTargetMode() == config::UNICODE_RANGE;
 
   flat_hash_map<const ActivationCondition*, const GlyphSet*>
       modified_conditions;
@@ -1173,6 +1175,9 @@ static StatusOr<bool> ExceedsMaxPatchSize(const Merger& merger,
   for (const auto& [condition, glyphs] : modified_conditions) {
     ActivationCondition updated =
         condition->ReplaceSegments(base_segment_index, merged_segments);
+    if (unicode_range_mode && !updated.IsUnitary()) {
+      continue;
+    }
     if (updated.IsExclusive()) {
       updated = ActivationCondition::clear_exclusive(std::move(updated));
     }
@@ -1194,6 +1199,11 @@ static StatusOr<bool> ExceedsMaxPatchSize(const Merger& merger,
               << "), skipping.";
       return true;
     }
+  }
+
+  if (unicode_range_mode) {
+    // Non-exclusive patches are omitted in UNICODE_RANGE mode.
+    return false;
   }
 
   for (auto& [condition, entry] : new_conditions) {

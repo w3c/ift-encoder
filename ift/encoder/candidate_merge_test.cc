@@ -1172,7 +1172,61 @@ TEST_F(CandidateMergeTest, AssessMerge_Heuristic_NonExclusiveMaxPatchSize) {
 }
 
 TEST_F(CandidateMergeTest,
-       AssessMerge_Heuristic_PureDepGraphModeSkipsClosure) {
+       AssessMerge_Heuristic_NonExclusiveMaxPatchSize_UnicodeRange) {
+  // s0: 'a' -> {69}
+  // s1: 'i' -> {77}, s1 AND s3 -> {444, 446}
+  // s2: 'l' -> {80}, s2 AND s3 -> {445, 447}
+  // s3: 'f' -> {74}
+  std::vector<Segment> segments = {
+      {{'a'}},
+      {{'i'}},
+      {{'l'}},
+      {{'f'}},
+  };
+
+  ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver,
+                                  ift::config::UNICODE_RANGE);
+  auto context_or = SegmentationContext::InitializeSegmentationContext(
+      roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
+      segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
+      resolver, ift::config::UNICODE_RANGE);
+  ASSERT_TRUE(context_or.ok()) << context_or.status();
+  std::shared_ptr<SegmentationContext> context = std::move(*context_or);
+
+  Merger merger =
+      *Merger::New(context, MergeStrategy::Heuristic(100, 500), all, all);
+
+  MockPatchSizeCache* size_cache = new MockPatchSizeCache();
+  size_cache->SetPatchSize({77, 80}, 300);
+  size_cache->SetPatchSize({444, 445, 446, 447}, 600);
+  size_cache->SetPatchSize({74, 77, 444, 446}, 600);
+  context->patch_size_cache.reset(size_cache);
+
+  // Case 1: Merging s1 ('i') and s2 ('l') produces exclusive patch {77, 80}
+  // (300 <= 500) and non-exclusive patch {444, 445, 446, 447} (600 > 500).
+  // In UNICODE_RANGE mode, non-exclusive patches are omitted, so the merge
+  // succeeds and only the unitary patch is sized.
+  size_cache->ResetCallCount();
+  auto r = CandidateMerge::AssessSegmentMerge(merger, 1, {2}, std::nullopt);
+  ASSERT_TRUE(r.ok()) << r.status();
+  EXPECT_TRUE(r->has_value());
+  EXPECT_EQ(size_cache->GetPatchSizeCallCount(), 1u);
+
+  // Case 2: Merging s1 ('i') and s3 ('f') collapses (s1 AND s3) into the
+  // unitary patch {74, 77, 444, 446} (600 > 500), which must still be rejected.
+  r = CandidateMerge::AssessSegmentMerge(merger, 1, {3}, std::nullopt);
+  ASSERT_TRUE(r.ok()) << r.status();
+  EXPECT_FALSE(r->has_value());
+
+  // Case 3: When the collapsed unitary patch fits within max_patch_size
+  // (450 <= 500), merging s1 and s3 succeeds.
+  size_cache->SetPatchSize({74, 77, 444, 446}, 450);
+  r = CandidateMerge::AssessSegmentMerge(merger, 1, {3}, std::nullopt);
+  ASSERT_TRUE(r.ok()) << r.status();
+  EXPECT_TRUE(r->has_value());
+}
+
+TEST_F(CandidateMergeTest, AssessMerge_Heuristic_PureDepGraphModeSkipsClosure) {
   // s0: 'i' -> {77}, s0 AND s2 -> {444, 446}
   // s1: 'l' -> {80}, s1 AND s2 -> {445, 447}
   // s2: 'f' -> {74}
