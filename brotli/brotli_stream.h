@@ -87,10 +87,6 @@ class BrotliStream {
   unsigned uncompressed_size() const { return uncompressed_size_; }
 
  private:
-  EncoderStatePointer create_encoder(
-      unsigned stream_offset,
-      const BrotliEncoderPreparedDictionary* dictionary) const;
-
   bool add_mlen(unsigned size);
 
   void add_stream_header();

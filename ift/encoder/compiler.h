@@ -421,12 +421,12 @@ class Compiler {
       const ProcessingContext& context, hb_face_t* font,
       const design_space_t& design_space) const;
 
-  absl::StatusOr<std::unique_ptr<const ift::common::BinaryDiff>>
+  absl::StatusOr<std::unique_ptr<ift::common::BinaryDiff>>
   GetTentativeDifferFor(ProcessingContext& context,
                         ift::common::CompatId compat_id,
                         bool replace_url_template) const;
 
-  absl::StatusOr<std::unique_ptr<const ift::common::BinaryDiff>> GetDifferFor(
+  absl::StatusOr<std::unique_ptr<ift::common::BinaryDiff>> GetDifferFor(
       ProcessingContext& context, ift::common::CompatId compat_id,
       bool replace_url_template) const;
 

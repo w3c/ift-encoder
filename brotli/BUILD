@@ -48,6 +48,7 @@ cc_library(
     ],
     deps = [
         "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/types:span",
         "@brotli//:brotli_inc",

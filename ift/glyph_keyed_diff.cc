@@ -37,7 +37,7 @@ using ift::proto::PatchMap;
 
 namespace ift {
 
-StatusOr<FontData> GlyphKeyedDiff::CreatePatch(const IntSet& gids) const {
+StatusOr<FontData> GlyphKeyedDiff::CreatePatch(const IntSet& gids) {
   std::string patch;
   FontHelper::WriteUInt32(HB_TAG('i', 'f', 'g', 'k'), patch);  // Format Tag
   FontHelper::WriteUInt32(0, patch);                           // Reserved.

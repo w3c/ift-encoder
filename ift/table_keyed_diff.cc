@@ -21,7 +21,7 @@ namespace ift {
 
 Status TableKeyedDiff::Diff(const FontData& font_base,
                             const FontData& font_derived,
-                            FontData* patch /* OUT */) const {
+                            FontData* patch /* OUT */) {
   auto face_base = font_base.face();
   auto face_derived = font_derived.face();
 
@@ -59,7 +59,7 @@ Status TableKeyedDiff::Diff(const FontData& font_base,
     }
 
     FontData table_patch;
-    const auto& differ =
+    auto& differ =
         binary_diff_ != nullptr ? *binary_diff_ : default_binary_diff_;
     if (cache_ == nullptr) {
       TRYV(differ.Diff(base_table, derived_table, &table_patch));

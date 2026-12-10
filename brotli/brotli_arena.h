@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <iterator>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "absl/log/log.h"
@@ -22,8 +23,23 @@ class BrotliArena {
 
   BrotliArena(const BrotliArena&) = delete;
   BrotliArena& operator=(const BrotliArena&) = delete;
-  BrotliArena(BrotliArena&&) = default;
-  BrotliArena& operator=(BrotliArena&&) = default;
+  BrotliArena(BrotliArena&& other) noexcept
+      : capacity_(other.capacity_),
+        offset_(other.offset_),
+        buf_(std::move(other.buf_)),
+        fallback_allocs_(std::move(other.fallback_allocs_)) {
+    other.offset_ = 0;
+  }
+  BrotliArena& operator=(BrotliArena&& other) noexcept {
+    if (this != &other) {
+      capacity_ = other.capacity_;
+      offset_ = other.offset_;
+      buf_ = std::move(other.buf_);
+      fallback_allocs_ = std::move(other.fallback_allocs_);
+      other.offset_ = 0;
+    }
+    return *this;
+  }
 
   static void* Alloc(void* opaque, size_t size) {
     if (!opaque) {

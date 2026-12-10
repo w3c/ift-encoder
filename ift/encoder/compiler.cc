@@ -780,17 +780,17 @@ TableKeyedDiff* Compiler::GetTableKeyedDifferFor(ProcessingContext& context,
   }
 }
 
-StatusOr<std::unique_ptr<const BinaryDiff>> Compiler::GetTentativeDifferFor(
+StatusOr<std::unique_ptr<BinaryDiff>> Compiler::GetTentativeDifferFor(
     ProcessingContext& context, CompatId compat_id,
     bool replace_url_template) const {
-  return std::unique_ptr<const BinaryDiff>(GetTableKeyedDifferFor(
+  return std::unique_ptr<BinaryDiff>(GetTableKeyedDifferFor(
       context, compat_id, replace_url_template, /*exclude_ift=*/true));
 }
 
-StatusOr<std::unique_ptr<const BinaryDiff>> Compiler::GetDifferFor(
+StatusOr<std::unique_ptr<BinaryDiff>> Compiler::GetDifferFor(
     ProcessingContext& context, CompatId compat_id,
     bool replace_url_template) const {
-  return std::unique_ptr<const BinaryDiff>(GetTableKeyedDifferFor(
+  return std::unique_ptr<BinaryDiff>(GetTableKeyedDifferFor(
       context, compat_id, replace_url_template, /*exclude_ift=*/false));
 }
 
