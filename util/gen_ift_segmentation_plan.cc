@@ -286,8 +286,8 @@ int main(int argc, char** argv) {
       "Usage: gen_ift_segmentation_plan --input_font=\"myfont.ttf\" "
       "[--config=\"config.txtpb\"]\n");
   absl::SetStderrThreshold(absl::LogSeverityAtLeast::kInfo);
-  absl::SetGlobalVLogLevel(absl::GetFlag(FLAGS_verbosity));
   auto args = absl::ParseCommandLine(argc, argv);
+  absl::SetGlobalVLogLevel(absl::GetFlag(FLAGS_verbosity));
   absl::InitializeLog();
 
   auto sc = Main(args);

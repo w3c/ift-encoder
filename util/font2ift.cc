@@ -196,8 +196,8 @@ int main(int argc, char** argv) {
       "Optional: a segmentation plan can be provided with the --plan flag. If "
       "one is not given then it will be generated.");
   absl::SetStderrThreshold(absl::LogSeverityAtLeast::kInfo);
-  absl::SetGlobalVLogLevel(absl::GetFlag(FLAGS_verbosity));
   auto args = absl::ParseCommandLine(argc, argv);
+  absl::SetGlobalVLogLevel(absl::GetFlag(FLAGS_verbosity));
   absl::InitializeLog();
 
   auto font = load_font(absl::GetFlag(FLAGS_input_font).c_str());
