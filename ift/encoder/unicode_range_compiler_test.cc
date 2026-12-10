@@ -1,6 +1,7 @@
 #include "ift/encoder/unicode_range_compiler.h"
 
 #include <memory>
+#include <string>
 
 #include "absl/status/status.h"
 #include "gtest/gtest.h"
@@ -72,6 +73,57 @@ TEST_F(UnicodeRangeCompilerTest, ExtractFontFamily) {
   EXPECT_EQ(UnicodeRangeCompiler::ExtractFontFamily(roboto.get()), "Roboto");
   EXPECT_EQ(UnicodeRangeCompiler::ExtractFontFamily(noto_sans_jp.get()),
             "Noto Sans JP Thin");
+}
+
+TEST_F(UnicodeRangeCompilerTest, EscapeCssString) {
+  EXPECT_EQ(UnicodeRangeCompiler::EscapeCssString("Roboto"), "Roboto");
+  EXPECT_EQ(UnicodeRangeCompiler::EscapeCssString("Roboto-Regular.0.woff2"),
+            "Roboto-Regular.0.woff2");
+
+  EXPECT_EQ(UnicodeRangeCompiler::EscapeCssString("O'Reilly"), "O\\27 Reilly");
+  EXPECT_EQ(UnicodeRangeCompiler::EscapeCssString("a'b"), "a\\27 b");
+  EXPECT_EQ(UnicodeRangeCompiler::EscapeCssString("a' b"), "a\\27  b");
+  EXPECT_EQ(UnicodeRangeCompiler::EscapeCssString("a\"b"), "a\\22 b");
+  EXPECT_EQ(UnicodeRangeCompiler::EscapeCssString("a\\b\\"), "a\\5c b\\5c ");
+
+  EXPECT_EQ(UnicodeRangeCompiler::EscapeCssString(
+                "</style><script>alert(1)</script>"),
+            "\\3c /style\\3e \\3c script\\3e alert(1)\\3c /script\\3e ");
+
+  EXPECT_EQ(UnicodeRangeCompiler::EscapeCssString(
+                std::string("a\nb\rc\fd\te\0f\x7f", 12)),
+            "a\\a b\\d c\\c d\\9 e\\0 f\\7f ");
+
+  EXPECT_EQ(UnicodeRangeCompiler::EscapeCssString(
+                "Caf\xC3\xA9 \xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E"),
+            "Caf\xC3\xA9 \xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E");
+}
+
+TEST_F(UnicodeRangeCompilerTest, CompileEscapesCssValues) {
+  UnicodeRangeCompiler compiler;
+  compiler.SetFace(roboto.get());
+  compiler.SetFontName("my'font\\</style>\nname");
+  compiler.SetFontFamily("Foo'\\</style>\nBar");
+  compiler.SetWoff2Encode(false);
+
+  SubsetDefinition seg0;
+  seg0.codepoints = {'a'};
+  ASSERT_TRUE(compiler.AddSegment(0, seg0).ok());
+  ASSERT_TRUE(compiler.AddGlyphDataPatch(0, {69}).ok());
+  ASSERT_TRUE(compiler.AddGlyphPatchCondition(0, 0).ok());
+
+  auto encoding = compiler.Compile();
+  ASSERT_TRUE(encoding.ok()) << encoding.status();
+
+  EXPECT_EQ(encoding->css,
+            R"(@font-face {
+  font-family: 'Foo\27 \5c \3c /style\3e \a Bar';
+  src: url('my\27 font\5c \3c /style\3e \a name.0.ttf') format('truetype');
+  unicode-range: U+61;
+}
+)");
+  ASSERT_EQ(encoding->subsets.size(), 1u);
+  EXPECT_TRUE(encoding->subsets.contains("my'font\\</style>\nname.0.ttf"));
 }
 
 TEST_F(UnicodeRangeCompilerTest, CompileFromSegmentationPlan) {
