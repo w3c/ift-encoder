@@ -88,6 +88,23 @@ TEST(LruCacheTest, FindAndPutZeroCapacity) {
   EXPECT_EQ(cache.Find("a"), nullptr);
 }
 
+TEST(LruCacheTest, OperatorBracketZeroCapacity) {
+  LruCache<std::string, int> cache("test", 0);
+
+  int& val = cache["a"];
+  EXPECT_EQ(val, 0);
+  val = 42;
+  EXPECT_EQ(cache.size(), 0);
+  EXPECT_EQ(cache.Find("a"), nullptr);
+
+  EXPECT_EQ(cache["a"], 0);
+  EXPECT_EQ(cache["b"], 0);
+  EXPECT_EQ(cache.size(), 0);
+
+  cache.clear();
+  EXPECT_EQ(cache.size(), 0);
+}
+
 TEST(LruCacheTest, Clear) {
   LruCache<std::string, int> cache("test", 3);
 
