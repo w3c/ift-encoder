@@ -1015,36 +1015,40 @@ CandidateMerge::ComputePatchMergeDetails(
   GlyphSet merged_glyphs = glyphs_a;
   merged_glyphs.union_set(glyphs_b);
 
-  // When computing the new merged condition utilize the original
-  // pre-combination conditions. Doing it this way avoids applying
-  // simplification multiple times which could result in a different merged
-  // condition (since condition_a and condition_b may already be merged +
-  // simplified).
-  flat_hash_set<const ActivationCondition*> original_conditions;
-  for (glyph_id_t g : merged_glyphs) {
-    const ActivationCondition* condition =
-        glyph_groupings.GlyphToConditionPrecombination(g);
-    if (condition == nullptr) {
-      return absl::InternalError(
-          absl::StrCat("Cannot find precombination condition for g", g));
-    }
-    original_conditions.insert(condition);
-  }
-
-  if (original_conditions.empty()) {
-    return absl::InternalError(
-        absl::StrCat("Unexpected empty original conditions."));
-  }
-
-  std::vector<const ActivationCondition*> cond_ptrs(original_conditions.begin(),
-                                                    original_conditions.end());
-  ActivationCondition merged_condition =
-      TRY(ActivationCondition::OrAll(cond_ptrs));
-
+  ActivationCondition merged_condition = ActivationCondition::True(0);
   if (merger.Context().GetConditionAnalysisMode() ==
       config::DEP_GRAPH_ONLY_WITH_SIMPLIFICATION) {
+    // When computing the new merged condition under simplification utilize the
+    // original pre-combination conditions. Doing it this way avoids applying
+    // simplification multiple times which could result in a different merged
+    // condition (since condition_a and condition_b may already be merged +
+    // simplified).
+    flat_hash_set<const ActivationCondition*> original_conditions;
+    for (glyph_id_t g : merged_glyphs) {
+      const ActivationCondition* condition =
+          glyph_groupings.GlyphToConditionPrecombination(g);
+      if (condition == nullptr) {
+        return absl::InternalError(
+            absl::StrCat("Cannot find precombination condition for g", g));
+      }
+      original_conditions.insert(condition);
+    }
+
+    if (original_conditions.empty()) {
+      return absl::InternalError(
+          absl::StrCat("Unexpected empty original conditions."));
+    }
+
+    std::vector<const ActivationCondition*> cond_ptrs(
+        original_conditions.begin(), original_conditions.end());
+    merged_condition = TRY(ActivationCondition::OrAll(cond_ptrs));
     // Merged condition will be simplified, so do the same here.
     merged_condition = merged_condition.NonCompositeSuperset();
+  } else {
+    // Without simplification, logical OR on minimal CNF is associative and
+    // commutative, so Or(condition_a, condition_b) is identical to OrAll over
+    // the pre-combination conditions of all glyphs in merged_glyphs.
+    merged_condition = ActivationCondition::Or(condition_a, condition_b);
   }
 
   GlyphSet existing_glyphs;
