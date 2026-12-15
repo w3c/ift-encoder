@@ -1,11 +1,13 @@
 #include "ift/freq/bigram_probability_calculator.h"
 
+#include <cstdint>
 #include <memory>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/types/span.h"
 #include "gtest/gtest.h"
 #include "ift/common/int_set.h"
 #include "ift/encoder/segment.h"
@@ -1021,6 +1023,93 @@ TEST(BigramProbabilityCalculatorTest, ClearCache) {
   EXPECT_DOUBLE_EQ(subset_after.Min(), subset.Min());
   EXPECT_DOUBLE_EQ(subset_after.Max(), subset.Max());
   EXPECT_GT(calc->CacheSize(), 0);
+}
+
+TEST(BigramProbabilityCalculatorTest, ComputeConjunctiveClauseProbability) {
+  UnicodeFrequenciesBuilder builder;
+  builder.Add(1, 1, 10000);
+  for (uint32_t cp = 10; cp < 25; ++cp) {
+    builder.Add(cp, cp, 500 + (cp - 10) * 150);
+  }
+  for (uint32_t a = 10; a < 25; ++a) {
+    for (uint32_t b = a + 1; b < 25; ++b) {
+      if ((a + b) % 2 == 0) {
+        builder.Add(a, b, 50 + ((a * 7 + b * 11) % 300));
+      }
+    }
+  }
+  auto calc =
+      std::make_shared<BigramProbabilityCalculator>(std::move(builder).Build());
+
+  std::vector<Segment> seg_vec;
+  for (uint32_t i = 0; i < 15; ++i) {
+    seg_vec.push_back(Segment{{10 + i}});
+  }
+  auto segments = SegmentList::Create(std::move(seg_vec));
+  auto seg_calc = *ProbabilityCalculator::BindToSegments(calc, segments);
+
+  auto reference_conjunctive = [&](absl::Span<const SegmentSet> clauses) {
+    std::vector<ProbabilityBound> bounds;
+    bounds.reserve(clauses.size());
+    for (const SegmentSet& clause : clauses) {
+      SubsetDefinition union_def;
+      for (uint32_t s : clause) {
+        union_def.Union(segments->at(s).Definition());
+      }
+      bounds.push_back(calc->ComputeProbability(union_def));
+    }
+    return calc->ComputeConjunctiveProbability(bounds);
+  };
+
+  // Empty clauses list -> (1.0, 1.0).
+  auto empty_res = seg_calc->ComputeConjunctiveClauseProbability({});
+  ASSERT_TRUE(empty_res.ok());
+  EXPECT_EQ(*empty_res, ProbabilityBound(1.0, 1.0));
+
+  // Empty inner clause -> error.
+  std::vector<SegmentSet> bad_clauses = {SegmentSet{0}, SegmentSet{}};
+  EXPECT_FALSE(seg_calc->ComputeConjunctiveClauseProbability(bad_clauses).ok());
+
+  // Single clause (size 1 and size > 1).
+  std::vector<SegmentSet> single_unit = {SegmentSet{0}};
+  auto single_unit_res =
+      seg_calc->ComputeConjunctiveClauseProbability(single_unit);
+  ASSERT_TRUE(single_unit_res.ok());
+  EXPECT_EQ(*single_unit_res, seg_calc->ComputeProbability(0));
+
+  std::vector<SegmentSet> single_multi = {
+      SegmentSet{0, 1, 2, 3, 4, 5, 6, 7, 8}};
+  auto single_multi_res =
+      seg_calc->ComputeConjunctiveClauseProbability(single_multi);
+  ASSERT_TRUE(single_multi_res.ok());
+  ProbabilityBound expected_single = reference_conjunctive(single_multi);
+  EXPECT_NEAR(single_multi_res->Min(), expected_single.Min(), 1e-12);
+  EXPECT_NEAR(single_multi_res->Max(), expected_single.Max(), 1e-12);
+
+  // Multi-clause conjunctive query without shared base (clause skipping path).
+  std::vector<SegmentSet> disjoint_clauses = {
+      {0}, {1, 2, 3}, {4, 5, 6, 7}, {8, 9, 10}};
+  auto disjoint_res =
+      seg_calc->ComputeConjunctiveClauseProbability(disjoint_clauses);
+  ASSERT_TRUE(disjoint_res.ok());
+  ProbabilityBound expected_disjoint = reference_conjunctive(disjoint_clauses);
+  EXPECT_NEAR(disjoint_res->Min(), expected_disjoint.Min(), 1e-12);
+  EXPECT_NEAR(disjoint_res->Max(), expected_disjoint.Max(), 1e-12);
+
+  // Multi-clause conjunctive query with shared base (delegated to
+  // BigramSharedBaseEvaluator).
+  std::vector<SegmentSet> shared_clauses = {
+      {0, 1, 2, 3, 4, 5, 6, 7, 8, 10},
+      {0, 1, 2, 3, 4, 5, 6, 7, 8, 11},
+      {0, 1, 2, 3, 4, 5, 6, 7, 9, 10},
+      {0, 1, 2, 3, 4, 5, 6, 7, 9, 11},
+  };
+  auto shared_res =
+      seg_calc->ComputeConjunctiveClauseProbability(shared_clauses);
+  ASSERT_TRUE(shared_res.ok());
+  ProbabilityBound expected_shared = reference_conjunctive(shared_clauses);
+  EXPECT_NEAR(shared_res->Min(), expected_shared.Min(), 1e-12);
+  EXPECT_NEAR(shared_res->Max(), expected_shared.Max(), 1e-12);
 }
 
 }  // namespace ift::freq

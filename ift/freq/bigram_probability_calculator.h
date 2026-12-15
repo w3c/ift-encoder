@@ -24,6 +24,7 @@ namespace ift::freq {
 constexpr size_t BIGRAM_PROBABILITY_CACHE_SIZE = 150000;
 
 class BigramSegmentProbabilityCalculator;
+class BigramSharedBaseEvaluator;
 
 // The BigramProbabilityCalculator uses unigram and bigram codepoint frequency
 // data to compute probability bounds for codepoint sets. Unlike the unigram
@@ -66,6 +67,7 @@ class BigramProbabilityCalculator : public ProbabilityCalculator {
 
  private:
   friend class BigramSegmentProbabilityCalculator;
+  friend class BigramSharedBaseEvaluator;
 
   struct BigramSegmentCacheEntry {
     ProbabilityBound codepoints_bound;

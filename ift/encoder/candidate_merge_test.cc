@@ -3320,4 +3320,47 @@ TEST_F(CandidateMergeTest,
   EXPECT_FALSE(cache->WasQueried({g_c}));
 }
 
+TEST_F(CandidateMergeTest,
+       AggregateProbabilityCacheInvalidatesOnSegmentChange) {
+  std::vector<Segment> segments = {
+      {{'a'}},
+      {{'b'}},
+      {{'c'}},
+      {{'d'}},
+  };
+  std::vector<std::pair<Segment, double>> probs = {
+      {{{'a'}}, 0.8},       {{{'b'}}, 0.6},       {{{'c'}}, 0.4},
+      {{{'d'}}, 0.5},       {{{'a', 'b'}}, 0.9},  {{{'a', 'c'}}, 0.85},
+      {{{'d', 'b'}}, 0.72}, {{{'d', 'c'}}, 0.65},
+  };
+
+  ClosureGlyphSegmenter segmenter(8, 8, DEP_GRAPH_ONLY, resolver);
+  auto context = *SegmentationContext::InitializeSegmentationContext(
+      roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
+      segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
+      resolver);
+
+  Merger merger =
+      *Merger::New(context,
+                   MergeStrategy::CostBased(
+                       ProbabilityProfile(
+                           std::make_shared<MockProbabilityCalculator>(probs)),
+                       75, 1),
+                   all, all);
+
+  ActivationCondition cond =
+      ActivationCondition::composite_condition({{0, 1}, {0, 2}}, 0);
+  // First call populates cache; second call hits cache.
+  EXPECT_DOUBLE_EQ(*merger.AggregateProbability(cond), 0.9 * 0.85);
+  EXPECT_DOUBLE_EQ(*merger.AggregateProbability(cond), 0.9 * 0.85);
+
+  // Mutating segments bumps SegmentList epoch and invalidates condition cache.
+  ASSERT_TRUE(context
+                  ->ResetSegments({Segment{{'d'}}, Segment{{'b'}},
+                                   Segment{{'c'}}, Segment{{'a'}}})
+                  .ok());
+  // Now {0, 1} == {'d', 'b'} (0.72) and {0, 2} == {'d', 'c'} (0.65).
+  EXPECT_DOUBLE_EQ(*merger.AggregateProbability(cond), 0.72 * 0.65);
+}
+
 }  // namespace ift::encoder

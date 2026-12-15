@@ -17,6 +17,8 @@ cc_library(
     name = "freq",
     srcs = [
         "bigram_probability_calculator.cc",
+        "bigram_shared_base_evaluator.cc",
+        "bigram_shared_base_evaluator.h",
         "unicode_frequencies.cc",
         "unigram_probability_calculator.cc",
     ],
@@ -36,6 +38,7 @@ cc_library(
         "@abseil-cpp//absl/container:btree",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/container:inlined_vector",
+        "@abseil-cpp//absl/functional:function_ref",
         "@abseil-cpp//absl/hash",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/status",
@@ -52,6 +55,7 @@ cc_test(
     deps = [
         ":freq",
         "//ift/common",
+        "@abseil-cpp//absl/types:span",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
@@ -80,8 +84,29 @@ cc_test(
         "//ift/common",
         "//ift/encoder:common",
         "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/types:span",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "bigram_shared_base_evaluator_test",
+    srcs = [
+        "bigram_shared_base_evaluator.h",
+        "bigram_shared_base_evaluator_test.cc",
+    ],
+    deps = [
+        ":common",
+        ":freq",
+        "//ift/common",
+        "//ift/encoder:common",
+        "@abseil-cpp//absl/container:btree",
+        "@abseil-cpp//absl/functional:function_ref",
+        "@abseil-cpp//absl/types:span",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+        "@harfbuzz",
     ],
 )
 
