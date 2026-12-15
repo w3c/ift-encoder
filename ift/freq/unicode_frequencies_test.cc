@@ -1,9 +1,12 @@
 #include "ift/freq/unicode_frequencies.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
+#include "absl/types/span.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "ift/common/int_set.h"
@@ -345,6 +348,129 @@ TEST(UnicodeFrequenciesTest, MidTablePromotionResumeAndFilteredUnigrams) {
   EXPECT_DOUBLE_EQ(freq.ProbabilityFor(20, 50), 7000.0 / max_count);
   EXPECT_DOUBLE_EQ(freq.ProbabilityFor(30, 50), 7000.0 / max_count);
   EXPECT_DOUBLE_EQ(freq.ProbabilityFor(30, 60), 8000.0 / max_count);
+}
+
+TEST(UnicodeFrequenciesTest, ForEachSortedRowPair_MatchesProbabilityForIds) {
+  struct TestTarget {
+    uint32_t raw_id;
+    double unigram_prob;
+  };
+
+  auto verify_all_rows = [](const UnicodeFrequencies& freq,
+                            const std::vector<uint32_t>& cps) {
+    std::vector<TestTarget> all_targets;
+    for (uint32_t cp : cps) {
+      auto id = freq.LookupCodepointId(cp);
+      ASSERT_NE(id, UnicodeFrequencies::CodepointId::kInvalid);
+      all_targets.push_back(
+          {static_cast<uint32_t>(id), freq.ProbabilityForId(id)});
+    }
+    std::sort(all_targets.begin(), all_targets.end(),
+              [](const TestTarget& a, const TestTarget& b) {
+                return a.raw_id < b.raw_id;
+              });
+
+    for (size_t i = 0; i < all_targets.size(); ++i) {
+      auto targets = absl::MakeConstSpan(all_targets).subspan(i + 1);
+      auto row_id =
+          static_cast<UnicodeFrequencies::CodepointId>(all_targets[i].raw_id);
+      double p_i = all_targets[i].unigram_prob;
+      size_t visited = 0;
+      bool completed = freq.ForEachSortedRowPair(
+          all_targets[i].raw_id, p_i, targets,
+          [](size_t k) { return (k % 3) == 1; },
+          [&](size_t k, double p_ij) {
+            auto col_id =
+                static_cast<UnicodeFrequencies::CodepointId>(targets[k].raw_id);
+            double expected = freq.ProbabilityForIds(row_id, col_id, p_i,
+                                                     targets[k].unigram_prob);
+            EXPECT_DOUBLE_EQ(p_ij, expected);
+            ++visited;
+            return true;
+          });
+      EXPECT_TRUE(completed);
+      size_t expected_visits = 0;
+      for (size_t k = 0; k < targets.size(); ++k) {
+        if ((k % 3) != 1) ++expected_visits;
+      }
+      EXPECT_EQ(visited, expected_visits);
+    }
+  };
+
+  // 1) Dense + sparse CSR rows exercising galloping search across > 32 cols.
+  {
+    UnicodeFrequenciesBuilder builder;
+    std::vector<uint32_t> cps;
+    for (uint32_t cp = 1; cp <= 80; ++cp) {
+      builder.Add(cp, cp, 100 + cp * 10);
+      cps.push_back(cp);
+    }
+    for (uint32_t a = 1; a <= 80; ++a) {
+      for (uint32_t b = a + 1; b <= 80; ++b) {
+        if ((a * 7 + b * 13) % 3 == 0) {
+          builder.Add(a, b, 5 + (a + b) % 50);
+        }
+      }
+    }
+    UnicodeFrequencies freq = std::move(builder).Build();
+    verify_all_rows(freq, cps);
+
+    // Early stop when callback returns false.
+    auto id1 = freq.LookupCodepointId(1);
+    std::vector<TestTarget> targets;
+    for (uint32_t cp = 2; cp <= 20; ++cp) {
+      auto id = freq.LookupCodepointId(cp);
+      targets.push_back({static_cast<uint32_t>(id), freq.ProbabilityForId(id)});
+    }
+    std::sort(targets.begin(), targets.end(),
+              [](const TestTarget& a, const TestTarget& b) {
+                return a.raw_id < b.raw_id;
+              });
+    size_t count = 0;
+    bool ok = freq.ForEachSortedRowPair(
+        static_cast<uint32_t>(id1), freq.ProbabilityForId(id1),
+        absl::MakeConstSpan(targets), [](size_t) { return false; },
+        [&](size_t, double) {
+          ++count;
+          return count < 4;
+        });
+    EXPECT_FALSE(ok);
+    EXPECT_EQ(count, 4u);
+
+    // Out-of-bounds row or target fails fast.
+    EXPECT_THROW(
+        freq.ForEachSortedRowPair(
+            999, 0.1, absl::MakeConstSpan(targets),
+            [](size_t) { return false; }, [](size_t, double) { return true; }),
+        std::out_of_range);
+    std::vector<TestTarget> oob_targets = {{999, 0.1}};
+    EXPECT_THROW(
+        freq.ForEachSortedRowPair(
+            static_cast<uint32_t>(id1), 0.1, absl::MakeConstSpan(oob_targets),
+            [](size_t) { return false; }, [](size_t, double) { return true; }),
+        std::out_of_range);
+  }
+
+  // 2) Unigram-only dataset (empty row_offsets_).
+  {
+    UnicodeFrequencies freq{{{10, 10}, 5}, {{20, 20}, 10}, {{30, 30}, 15}};
+    verify_all_rows(freq, {10, 20, 30});
+  }
+
+  // 3) Wide counts (counts64_) and wide col_ids (col_ids32_).
+  {
+    constexpr uint32_t kNumCps = 66000;
+    constexpr uint64_t kWideCount = 5000000000ULL;
+    UnicodeFrequenciesBuilder builder;
+    for (uint32_t cp = 1; cp <= kNumCps; ++cp) {
+      builder.Add(cp, cp, cp);
+    }
+    builder.Add(1, 50, kWideCount);
+    builder.Add(1, kNumCps, 12345);
+    builder.Add(50, kNumCps, 54321);
+    UnicodeFrequencies freq = std::move(builder).Build();
+    verify_all_rows(freq, {1, 2, 50, 1000, kNumCps - 1, kNumCps});
+  }
 }
 
 }  // namespace ift::freq
