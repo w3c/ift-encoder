@@ -13,6 +13,7 @@
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/strings/string_view.h"
+#include "absl/types/span.h"
 #include "hb.h"
 #include "ift/common/int_set.h"
 
@@ -132,6 +133,67 @@ class UnicodeFrequencies {
     return p1 * p2;
   }
 
+  // Scans the upper-triangular CSR row for valid `raw_row_id` (with unigram
+  // probability `p1`) against `targets`, which must be sorted strictly
+  // ascending by `raw_id` with every `target.raw_id > raw_row_id` and
+  // `< id_to_cp_.size()`. For each index `k` where `!should_skip(k)`, invokes
+  // `on_pair(k, p_ij)` and stops early returning false if `on_pair` returns
+  // false.
+  template <typename TargetT, typename SkipFn, typename PairFn>
+  bool ForEachSortedRowPair(uint32_t raw_row_id, double p1,
+                            absl::Span<const TargetT> targets,
+                            SkipFn&& should_skip, PairFn&& on_pair) const {
+    if (targets.empty()) {
+      return true;
+    }
+
+    // Bounds-check row and maximum target id once upfront.
+    (void)id_to_cp_.at(raw_row_id);
+    (void)id_to_cp_.at(targets.back().raw_id);
+
+    if (max_count_ == 0) {
+      for (size_t k = 0; k < targets.size(); ++k) {
+        if (!should_skip(k) && !on_pair(k, 0.0)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    if (row_offsets_.empty()) {
+      for (size_t k = 0; k < targets.size(); ++k) {
+        if (!should_skip(k) && !on_pair(k, p1 * targets[k].unigram_prob)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    uint64_t begin = row_offsets_.at(raw_row_id);
+    uint64_t end = row_offsets_.at(static_cast<size_t>(raw_row_id) + 1);
+    if (begin == end) {
+      for (size_t k = 0; k < targets.size(); ++k) {
+        if (!should_skip(k) && !on_pair(k, p1 * targets[k].unigram_prob)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    if (!col_ids16_.empty()) {
+      return !counts32_.empty()
+                 ? ScanSortedRow(col_ids16_, counts32_, begin, end, p1, targets,
+                                 should_skip, on_pair)
+                 : ScanSortedRow(col_ids16_, counts64_, begin, end, p1, targets,
+                                 should_skip, on_pair);
+    }
+    return !counts32_.empty()
+               ? ScanSortedRow(col_ids32_, counts32_, begin, end, p1, targets,
+                               should_skip, on_pair)
+               : ScanSortedRow(col_ids32_, counts64_, begin, end, p1, targets,
+                               should_skip, on_pair);
+  }
+
   // Returns the probability of layout tag occurring.
   double ProbabilityForLayoutTag(hb_tag_t tag) const {
     // TODO(garretrieger): this is a temporary hack (just assumes all tags have
@@ -162,6 +224,47 @@ class UnicodeFrequencies {
       return static_cast<uint64_t>(counts.at(idx));
     }
     return std::nullopt;
+  }
+
+  template <typename ColT, typename CountT, typename TargetT, typename SkipFn,
+            typename PairFn>
+  bool ScanSortedRow(const std::vector<ColT>& col_ids,
+                     const std::vector<CountT>& counts, uint64_t row_begin,
+                     uint64_t row_end, double p1,
+                     absl::Span<const TargetT> targets, SkipFn&& should_skip,
+                     PairFn&& on_pair) const {
+    const ColT* col_base = col_ids.data();
+    const ColT* row_it = col_base + row_begin;
+    const ColT* row_end_ptr = col_base + row_end;
+    const CountT* count_data = counts.data();
+    for (size_t k = 0; k < targets.size(); ++k) {
+      if (should_skip(k)) {
+        continue;
+      }
+      ColT target = static_cast<ColT>(targets[k].raw_id);
+      if (row_it < row_end_ptr && *row_it < target) {
+        size_t remaining = static_cast<size_t>(row_end_ptr - row_it);
+        size_t step = 1;
+        while (step < remaining && row_it[step] < target) {
+          step <<= 1;
+        }
+        const ColT* lo = row_it + (step >> 1) + 1;
+        const ColT* hi = (step < remaining) ? (row_it + step + 1) : row_end_ptr;
+        row_it = std::lower_bound(lo, hi, target);
+      }
+      double p_ij;
+      if (row_it < row_end_ptr && *row_it == target) {
+        p_ij = static_cast<double>(count_data[row_it - col_base]) /
+               max_count_double_;
+        ++row_it;
+      } else {
+        p_ij = p1 * targets[k].unigram_prob;
+      }
+      if (!on_pair(k, p_ij)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   // Dense id -> codepoint table for codepoints present in this dataset (in
