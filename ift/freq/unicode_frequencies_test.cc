@@ -473,4 +473,23 @@ TEST(UnicodeFrequenciesTest, ForEachSortedRowPair_MatchesProbabilityForIds) {
   }
 }
 
+TEST(UnicodeFrequenciesTest, PairsBoundedByUnigrams) {
+  UnicodeFrequencies empty;
+  EXPECT_TRUE(empty.PairsBoundedByUnigrams());
+
+  UnicodeFrequencies valid{
+      {{'a', 'a'}, 80}, {{'b', 'b'}, 60}, {{'c', 'c'}, 100},
+      {{'a', 'b'}, 50}, {{'a', 'c'}, 80},
+  };
+  EXPECT_TRUE(valid.PairsBoundedByUnigrams());
+
+  UnicodeFrequencies noisy{
+      {{'a', 'a'}, 10},
+      {{'b', 'b'}, 20},
+      {{'c', 'c'}, 100},
+      {{'a', 'b'}, 40},
+  };
+  EXPECT_FALSE(noisy.PairsBoundedByUnigrams());
+}
+
 }  // namespace ift::freq

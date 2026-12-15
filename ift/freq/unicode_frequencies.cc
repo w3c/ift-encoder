@@ -290,6 +290,39 @@ UnicodeFrequencies UnicodeFrequenciesBuilder::BuildImpl(bool consume) {
     unigram_counts_ = absl::flat_hash_map<uint32_t, uint64_t>();
   }
 
+  if (!result.row_offsets_.empty()) {
+    auto check_csr = [&](const auto& col_ids, const auto& counts) {
+      for (size_t id1 = 0; id1 < num_cps; ++id1) {
+        double p1 = result.has_unigram_[id1] ? result.unigram_probs_[id1]
+                                             : result.unknown_probability_;
+        uint64_t begin = result.row_offsets_[id1];
+        uint64_t end = result.row_offsets_[id1 + 1];
+        for (uint64_t idx = begin; idx < end; ++idx) {
+          uint32_t id2 = static_cast<uint32_t>(col_ids[idx]);
+          double p2 = result.has_unigram_[id2] ? result.unigram_probs_[id2]
+                                               : result.unknown_probability_;
+          double p_ij =
+              static_cast<double>(counts[idx]) / result.max_count_double_;
+          if (p_ij > p1 || p_ij > p2) {
+            return false;
+          }
+        }
+      }
+      return true;
+    };
+    if (!result.col_ids16_.empty()) {
+      result.pairs_bounded_by_unigrams_ =
+          !result.counts32_.empty()
+              ? check_csr(result.col_ids16_, result.counts32_)
+              : check_csr(result.col_ids16_, result.counts64_);
+    } else {
+      result.pairs_bounded_by_unigrams_ =
+          !result.counts32_.empty()
+              ? check_csr(result.col_ids32_, result.counts32_)
+              : check_csr(result.col_ids32_, result.counts64_);
+    }
+  }
+
   return result;
 }
 

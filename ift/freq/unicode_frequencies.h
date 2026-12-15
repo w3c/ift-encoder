@@ -38,6 +38,10 @@ class UnicodeFrequencies {
 
   bool HasData() const { return max_count_ > 0; }
 
+  // Returns true iff every pair probability satisfies
+  // P(cp1, cp2) <= min(P(cp1), P(cp2)).
+  bool PairsBoundedByUnigrams() const { return pairs_bounded_by_unigrams_; }
+
   absl::string_view Name() const { return name_; }
 
   // Looks up the compact internal id for codepoint `cp`, or
@@ -293,6 +297,7 @@ class UnicodeFrequencies {
   double max_count_double_ = 0.0;
   std::string name_;
   double unknown_probability_ = 1.0;
+  bool pairs_bounded_by_unigrams_ = true;
 };
 
 class UnicodeFrequenciesBuilder {

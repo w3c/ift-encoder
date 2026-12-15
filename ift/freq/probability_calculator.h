@@ -1,6 +1,7 @@
 #ifndef IFT_FREQ_PROBABILITY_CALCULATOR_H_
 #define IFT_FREQ_PROBABILITY_CALCULATOR_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <utility>
@@ -9,6 +10,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
+#include "absl/types/span.h"
 #include "ift/common/int_set.h"
 #include "ift/encoder/segment_list.h"
 #include "ift/encoder/subset_definition.h"
@@ -44,6 +46,29 @@ class SegmentProbabilityCalculator {
   // all of the input segments.
   virtual ProbabilityBound ComputeConjunctiveProbability(
       const std::vector<ProbabilityBound>& bounds) const = 0;
+
+  // Computes the conjunctive probability of a list of disjunctive segment
+  // clauses: (clauses[0]) AND (clauses[1]) AND ...
+  virtual absl::StatusOr<ProbabilityBound> ComputeConjunctiveClauseProbability(
+      absl::Span<const ift::common::SegmentSet> clauses) const {
+    if (clauses.empty()) {
+      return ProbabilityBound(1.0, 1.0);
+    }
+    std::vector<ProbabilityBound> bounds;
+    bounds.reserve(clauses.size());
+    for (const auto& segment_set : clauses) {
+      size_t size = segment_set.size();
+      if (size == 0) {
+        return absl::InternalError("Unexpected empty disjunctive group.");
+      }
+      if (size > 1) {
+        bounds.push_back(ComputeMergedProbability(segment_set));
+      } else {
+        bounds.push_back(ComputeProbability(*segment_set.min()));
+      }
+    }
+    return ComputeConjunctiveProbability(bounds);
+  }
 };
 
 class ProbabilityCalculator {
