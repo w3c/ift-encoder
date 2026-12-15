@@ -87,10 +87,28 @@ StatusOr<uint32_t> Merger::ComputeAndCacheBasePatchOverhead() const {
 
 StatusOr<double> Merger::AggregateProbability(
     const ActivationCondition& condition) const {
+  if (condition.IsUnitary()) {
+    return AggregateProbability(*condition.conditions().at(0).min());
+  }
+
+  uint64_t current_epoch =
+      Context().SegmentationInfo().Segments().CurrentEpoch();
+  if (cached_condition_prob_epoch_ != current_epoch) {
+    cached_condition_prob_.clear();
+    cached_condition_prob_epoch_ = current_epoch;
+  }
+
+  if (const double* cached = cached_condition_prob_.Find(condition);
+      cached != nullptr) {
+    return *cached;
+  }
+
   double total = 0.0;
   for (const auto& calculator : segment_calculators_) {
     total += TRY(condition.Probability(*calculator));
   }
+
+  cached_condition_prob_.Put(condition, total);
   return total;
 }
 

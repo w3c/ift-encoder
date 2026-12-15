@@ -1,6 +1,7 @@
 #ifndef IFT_ENCODER_MERGER_H_
 #define IFT_ENCODER_MERGER_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -9,6 +10,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "ift/common/int_set.h"
+#include "ift/common/lru_cache.h"
 #include "ift/encoder/activation_condition.h"
 #include "ift/encoder/all_pairs_merger.h"
 #include "ift/encoder/candidate_merge.h"
@@ -205,6 +207,7 @@ class Merger {
   // Signals merging for this group is done allowing the merger to clean
   // up caches and other data that is no longer needed.
   void MergingDone() {
+    cached_condition_prob_.clear();
     for (const auto& profile : strategy_.ProbabilityProfiles()) {
       if (profile.calculator) {
         profile.calculator->ClearCache();
@@ -472,6 +475,11 @@ class Merger {
   // Per-segment cached aggregate probability and exclusive patch size in bytes.
   mutable freq::SegmentProbabilityCache<CachedAggregateProbability>
       cached_agg_prob_;
+  static constexpr size_t kMaxConditionProbCacheSize = 50000;
+  mutable ift::common::LruCache<ActivationCondition, double>
+      cached_condition_prob_{"condition probability",
+                             kMaxConditionProbCacheSize};
+  mutable uint64_t cached_condition_prob_epoch_ = 0;
   mutable std::vector<uint32_t> cached_exclusive_size_;
   mutable std::optional<uint32_t> cached_base_overhead_;
   mutable const PatchSizeCache* cached_patch_size_cache_ = nullptr;
