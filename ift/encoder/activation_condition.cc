@@ -283,6 +283,39 @@ void MoveSupersetClausesToOut(std::vector<const SegmentSet*>& candidates,
   candidates.resize(write);
 }
 
+// It's assumed that a_unique and b_unique don't share any identical clauses.
+// Return true if Or(a_unique, b_unique) can produced new clauses that are subsets
+// of each other.
+static bool CanProduceSubsets(
+  const std::vector<const SegmentSet*>& a_unique,
+  const std::vector<const SegmentSet*>& b_unique) {
+
+  if (a_unique.size() != 1 && b_unique.size() != 1) {
+    // We only handle the special case where one side has 1 clause.
+    return true;
+  }
+
+  const SegmentSet* single =
+      (b_unique.size() == 1) ? b_unique[0] : a_unique[0];
+  const auto& many = (b_unique.size() == 1) ? a_unique : b_unique;
+  if (single->size() == 1) {
+    segment_index_t seg = *single->min();
+    for (const SegmentSet* m : many) {
+      if (m->contains(seg)) {
+        return true;
+      }
+    }
+  } else {
+    for (const SegmentSet* m : many) {
+      if (m->intersects(*single)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 CnfClauses OrClauses(const CnfClauses& a, const CnfClauses& b) {
   if (a.size() == 1 && b.size() == 1) {
     const SegmentSet* larger = &a[0];
@@ -363,6 +396,15 @@ CnfClauses OrClauses(const CnfClauses& a, const CnfClauses& b) {
     return out;
   }
 
+  // If no clauses were moved to `out` and one side has a single clause that is
+  // disjoint from every clause on the other side, then since the other side is
+  // already minimal (no clause is a subset of another), adding the disjoint
+  // clause to every clause preserves minimality and we only need to sort.
+  bool can_have_subsets = true;
+  if (out.empty()) {
+    can_have_subsets = CanProduceSubsets(a_unique, b_unique);
+  }
+
   out.reserve(out.size() + a_unique.size() * b_unique.size());
   for (const auto* a_group : a_unique) {
     for (const auto* b_group : b_unique) {
@@ -377,7 +419,11 @@ CnfClauses OrClauses(const CnfClauses& a, const CnfClauses& b) {
       }
     }
   }
-  Simplify(out);
+  if (can_have_subsets) {
+    Simplify(out);
+  } else {
+    std::sort(out.begin(), out.end());
+  }
   return out;
 }
 
@@ -1259,27 +1305,19 @@ StatusOr<ProbabilityBound> ActivationCondition::ProbabilityBound(
     return freq::ProbabilityBound(1.0, 1.0);
   }
 
-  std::vector<freq::ProbabilityBound> bounds;
-  bool is_conjunctive = conditions_.size() > 1;
-  for (const auto& segment_set : conditions_) {
-    freq::ProbabilityBound set_bound = freq::ProbabilityBound::Zero();
+  if (conditions_.size() == 1) {
+    const auto& segment_set = conditions_[0];
     size_t size = segment_set.size();
     if (size == 0) {
       return absl::InternalError("Unexpected empty disjunctive group.");
-    } else if (size > 1) {
-      set_bound = calculator.ComputeMergedProbability(segment_set);
-    } else {
-      segment_index_t s = *segment_set.min();
-      set_bound = calculator.ComputeProbability(s);
     }
-
-    if (!is_conjunctive) {
-      return set_bound;
+    if (size > 1) {
+      return calculator.ComputeMergedProbability(segment_set);
     }
-    bounds.push_back(set_bound);
+    return calculator.ComputeProbability(*segment_set.min());
   }
 
-  return calculator.ComputeConjunctiveProbability(bounds);
+  return calculator.ComputeConjunctiveClauseProbability(conditions_);
 }
 
 StatusOr<double> ActivationCondition::MergedProbability(
