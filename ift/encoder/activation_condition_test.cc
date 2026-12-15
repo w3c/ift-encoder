@@ -1373,4 +1373,46 @@ TEST(ActivationConditionTest, ReplaceSegments_IncrementalSimplifyEquivalence) {
   }
 }
 
+TEST(ActivationConditionTest, Or_DisjointSingleClauseFastPathMatchesReference) {
+  auto reference_or = [](const ActivationCondition& a,
+                         const ActivationCondition& b) {
+    std::vector<SegmentSet> groups;
+    for (const SegmentSet& ca : a.conditions()) {
+      for (const SegmentSet& cb : b.conditions()) {
+        SegmentSet u = ca;
+        u.union_set(cb);
+        groups.push_back(std::move(u));
+      }
+    }
+    return ActivationCondition::composite_condition(groups, 0);
+  };
+
+  // Multi-clause condition: (s0 OR s1) AND (s0 OR s2 OR s3) AND (s4 OR s5)
+  auto multi =
+      ActivationCondition::composite_condition({{0, 1}, {0, 2, 3}, {4, 5}}, 0);
+
+  // Disjoint single-segment and multi-segment single clauses (fast path).
+  for (const ActivationCondition& single : {
+           ActivationCondition::exclusive_segment(6, 0),
+           ActivationCondition::or_segments({7, 8, 9}, 0),
+       }) {
+    EXPECT_EQ(ActivationCondition::Or(multi, single),
+              reference_or(multi, single));
+    EXPECT_EQ(ActivationCondition::Or(single, multi),
+              reference_or(single, multi));
+  }
+
+  // Intersecting single clause where union creates a subset relationship:
+  // ((s0 OR s1) AND (s0 OR s2 OR s3)) OR (s1 OR s2) -> (s0 OR s1 OR s2).
+  auto multi_sub =
+      ActivationCondition::composite_condition({{0, 1}, {0, 2, 3}}, 0);
+  auto single_intersecting = ActivationCondition::or_segments({1, 2}, 0);
+  EXPECT_EQ(ActivationCondition::Or(multi_sub, single_intersecting),
+            reference_or(multi_sub, single_intersecting));
+  EXPECT_EQ(ActivationCondition::Or(single_intersecting, multi_sub),
+            reference_or(single_intersecting, multi_sub));
+  EXPECT_EQ(ActivationCondition::Or(multi_sub, single_intersecting).ToString(),
+            "if ((s0 OR s1 OR s2)) then p0");
+}
+
 }  // namespace ift::encoder
