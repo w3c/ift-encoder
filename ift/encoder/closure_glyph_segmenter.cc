@@ -1101,7 +1101,11 @@ Status ClosureGlyphSegmenter::AddTableKeyedSegments(
 
   uint32_t next_id = max_id + 1;
   auto* plan_segments = plan.mutable_segments();
+  flat_hash_set<SubsetDefinition> seen;
   for (const SubsetDefinition& def : table_keyed_segments) {
+    if (def.Empty() || !seen.insert(def).second) {
+      continue;
+    }
     GlyphSegmentation::SubsetDefinitionToSegment(def,
                                                  (*plan_segments)[next_id]);
     SegmentsProto* segment_ids = plan.add_non_glyph_segments();

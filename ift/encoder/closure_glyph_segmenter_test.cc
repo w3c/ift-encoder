@@ -2517,6 +2517,77 @@ TEST_F(ClosureGlyphSegmenterTest, AddTableKeyedSegments_FromFreqData) {
 }
 
 TEST_F(ClosureGlyphSegmenterTest,
+       AddTableKeyedSegments_FromFreqData_DeduplicatesIdenticalSegments) {
+  ift::config::SegmentationPlan plan;
+
+  // Multiple probability profiles that intersect the font's codepoints on the
+  // exact same subset ({'b', 'c'}), as occurs when several CJK frequency
+  // datasets match only shared punctuation in a Latin font.
+  UnicodeFrequencies freq_1{
+      {{'a', 'a'}, 100},
+      {{'b', 'b'}, 80},
+      {{'c', 'c'}, 60},
+      {{'x', 'x'}, 40},
+  };
+  UnicodeFrequencies freq_2{
+      {{'b', 'b'}, 90},
+      {{'c', 'c'}, 70},
+      {{'y', 'y'}, 50},
+  };
+  UnicodeFrequencies freq_3{
+      {{'b', 'b'}, 50},
+      {{'c', 'c'}, 50},
+      {{'z', 'z'}, 50},
+  };
+  UnicodeFrequencies freq_4{
+      {{'d', 'd'}, 100},
+  };
+
+  MergeStrategy cjk_like_strategy = MergeStrategy::CostBased(
+      *ProbabilityProfile::Unigram(std::move(freq_1)), 0, 1);
+  cjk_like_strategy.AddProbabilityProfile(
+      *ProbabilityProfile::Unigram(std::move(freq_2)));
+  cjk_like_strategy.AddProbabilityProfile(
+      *ProbabilityProfile::Unigram(std::move(freq_3)));
+
+  MergeStrategy other_strategy = MergeStrategy::CostBased(
+      *ProbabilityProfile::Unigram(std::move(freq_4)), 0, 1);
+
+  std::vector<SubsetDefinition> segments = {
+      {'a', 'b', 'c'},
+      {'d'},
+  };
+  btree_map<SegmentSet, MergeStrategy> merge_groups{
+      {{0}, cjk_like_strategy},
+      {{1}, other_strategy},
+  };
+
+  SubsetDefinition init_segment{'a'};
+
+  auto sc = ClosureGlyphSegmenter::AddTableKeyedSegments(
+      plan, merge_groups, segments, init_segment, ift::config::FROM_FREQ_DATA);
+  ASSERT_TRUE(sc.ok()) << sc;
+
+  // freq_1, freq_2, and freq_3 all yield {'b', 'c'} after subtracting
+  // init_segment and should be deduplicated into a single non-glyph segment.
+  ASSERT_EQ(plan.non_glyph_segments_size(), 2);
+
+  {
+    uint32_t id = plan.non_glyph_segments(0).values(0);
+    const auto& seg_proto = plan.segments().at(id);
+    ASSERT_EQ(seg_proto.codepoints().values_size(), 2);
+    EXPECT_EQ(seg_proto.codepoints().values(0), 'b');
+    EXPECT_EQ(seg_proto.codepoints().values(1), 'c');
+  }
+  {
+    uint32_t id = plan.non_glyph_segments(1).values(0);
+    const auto& seg_proto = plan.segments().at(id);
+    ASSERT_EQ(seg_proto.codepoints().values_size(), 1);
+    EXPECT_EQ(seg_proto.codepoints().values(0), 'd');
+  }
+}
+
+TEST_F(ClosureGlyphSegmenterTest,
        AddTableKeyedSegments_FromFreqData_MixedFeatureAndCodepointsFails) {
   ift::config::SegmentationPlan plan;
   UnicodeFrequencies freq{{{'a', 'a'}, 100}};
