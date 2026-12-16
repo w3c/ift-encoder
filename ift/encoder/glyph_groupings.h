@@ -1,7 +1,9 @@
 #ifndef IFT_ENCODER_GLYPH_GROUPINGS_H_
 #define IFT_ENCODER_GLYPH_GROUPINGS_H_
 
+#include <cstddef>
 #include <cstdint>
+#include <vector>
 
 #include "absl/container/btree_set.h"
 #include "absl/container/flat_hash_map.h"
@@ -19,10 +21,14 @@
 
 namespace ift::encoder {
 
+class GlyphGroupingsTest;
+
 /*
  * Grouping of the glyphs in a font by the associated activation conditions.
  */
 class GlyphGroupings {
+  friend class GlyphGroupingsTest;
+
  public:
   GlyphGroupings(uint32_t glyph_count, bool simplify_combined = false)
       : combined_patches_(glyph_count), simplify_combined_(simplify_combined) {}
@@ -231,6 +237,7 @@ class GlyphGroupings {
       return conditions_and_glyphs_.Add(std::move(condition),
                                         std::move(glyphs));
     }
+    combined_or_cache_.clear();
     TRYV(conditions_and_glyphs_.Add(condition, glyphs));
     return conditions_and_glyphs_pre_combination_.Add(std::move(condition),
                                                       std::move(glyphs));
@@ -243,6 +250,7 @@ class GlyphGroupings {
       return conditions_and_glyphs_.Union(std::move(condition),
                                           std::move(glyphs));
     }
+    combined_or_cache_.clear();
     TRYV(conditions_and_glyphs_.Union(condition, glyphs));
     return conditions_and_glyphs_pre_combination_.Union(std::move(condition),
                                                         std::move(glyphs));
@@ -252,6 +260,7 @@ class GlyphGroupings {
                                 bool pre_combination = true) {
     conditions_and_glyphs_.Remove(condition);
     if (pre_combination) {
+      combined_or_cache_.clear();
       conditions_and_glyphs_pre_combination_.Remove(condition);
     }
   }
@@ -289,6 +298,18 @@ class GlyphGroupings {
   // An alternate representation of and/or_glyph_groups_, derived from them.
   ConditionToGlyphsIndex<true> conditions_and_glyphs_;
   ConditionToGlyphsIndex<false> conditions_and_glyphs_pre_combination_;
+
+  // Memoizes OrAll (and NonCompositeSuperset when simplify_combined_ is true)
+  // results for active combined groups in RecomputeCombinedConditions().
+  // Keys are canonical sorted pointers into
+  // `conditions_and_glyphs_pre_combination_`; cleared on every mutation to
+  // `conditions_and_glyphs_pre_combination_`. Declared after
+  // `conditions_and_glyphs_pre_combination_` and safe across moves due to
+  // node_hash_map pointer stability (GlyphGroupings is non-copyable).
+  absl::flat_hash_map<std::vector<const ActivationCondition*>,
+                      ActivationCondition>
+      combined_or_cache_;
+  size_t combined_or_cache_hits_ = 0;
 };
 
 }  // namespace ift::encoder

@@ -132,6 +132,14 @@ class GlyphGroupingsTest : public ::testing::Test {
 
   glyph_id_t ToGlyph(hb_codepoint_t cp) { return cp_to_gid_.at(cp); }
 
+  static size_t CombinedOrCacheSize(const GlyphGroupings& groupings) {
+    return groupings.combined_or_cache_.size();
+  }
+
+  static size_t CombinedOrCacheHits(const GlyphGroupings& groupings) {
+    return groupings.combined_or_cache_hits_;
+  }
+
   hb_face_unique_ptr roboto_;
   std::shared_ptr<DataFileResolver> resolver;
   std::unique_ptr<GlyphClosureCache> closure_cache_;
@@ -639,6 +647,125 @@ TEST_F(GlyphGroupingsTest,
   auto it = glyph_groupings_.ConditionsAndGlyphs().find(*condition);
   ASSERT_TRUE(it != glyph_groupings_.ConditionsAndGlyphs().end());
   EXPECT_TRUE(it->second.contains(gid_z));
+}
+
+TEST_F(GlyphGroupingsTest, CombinedOrCacheHitsPrunesAndInvalidates) {
+  auto sc = glyph_groupings_.GroupGlyphs(
+      *requested_segmentation_info_, *glyph_conditions_, glyphs_to_group_, {});
+  ASSERT_TRUE(sc.ok()) << sc;
+  EXPECT_EQ(CombinedOrCacheSize(glyph_groupings_), 0);
+  EXPECT_EQ(CombinedOrCacheHits(glyph_groupings_), 0);
+
+  // First combined group: s0 ({a, b}) U (s2 AND s3) ({e, f}).
+  ASSERT_TRUE(
+      glyph_groupings_.CombinePatches(ToGlyphs({'a'}), ToGlyphs({'e'})).ok());
+  ASSERT_TRUE(glyph_groupings_
+                  .GroupGlyphs(*requested_segmentation_info_,
+                               *glyph_conditions_, {}, {})
+                  .ok());
+  EXPECT_EQ(CombinedOrCacheSize(glyph_groupings_), 1);
+  EXPECT_EQ(CombinedOrCacheHits(glyph_groupings_), 0);
+
+  // Second disjoint combined group: s1 ({c, d}) U (s3 OR s4) ({g, h}).
+  // Recomputing combined conditions should reuse the cached result for the
+  // unchanged first group.
+  ASSERT_TRUE(
+      glyph_groupings_.CombinePatches(ToGlyphs({'c'}), ToGlyphs({'g'})).ok());
+  ASSERT_TRUE(glyph_groupings_
+                  .GroupGlyphs(*requested_segmentation_info_,
+                               *glyph_conditions_, {}, {})
+                  .ok());
+  EXPECT_EQ(CombinedOrCacheSize(glyph_groupings_), 2);
+  EXPECT_EQ(CombinedOrCacheHits(glyph_groupings_), 1);
+
+  ActivationCondition group_1 = ActivationCondition::composite_condition(
+      {SegmentSet({0, 2}), SegmentSet({0, 3})}, 0);
+  ActivationCondition group_2 = ActivationCondition::or_segments({1, 3, 4}, 0);
+  EXPECT_EQ(glyph_groupings_.ConditionsAndGlyphs().at(group_1),
+            ToGlyphs({'a', 'b', 'e', 'f'}));
+  EXPECT_EQ(glyph_groupings_.ConditionsAndGlyphs().at(group_2),
+            ToGlyphs({'c', 'd', 'g', 'h'}));
+
+  // Merging the two groups together prunes the two obsolete cache entries so
+  // only the single active combined group remains cached.
+  ASSERT_TRUE(
+      glyph_groupings_.CombinePatches(ToGlyphs({'a'}), ToGlyphs({'c'})).ok());
+  ASSERT_TRUE(glyph_groupings_
+                  .GroupGlyphs(*requested_segmentation_info_,
+                               *glyph_conditions_, {}, {})
+                  .ok());
+  EXPECT_EQ(CombinedOrCacheSize(glyph_groupings_), 1);
+  EXPECT_EQ(CombinedOrCacheHits(glyph_groupings_), 1);
+
+  // Mutating a pre-combination condition clears the cache and recomputes the
+  // combined condition from scratch with the updated pre-combination state.
+  GlyphConditionSet updated_conditions(hb_face_get_glyph_count(roboto_.get()));
+  updated_conditions.AddAndCondition(ToGlyph('a'), 0);
+  updated_conditions.AddAndCondition(ToGlyph('b'), 0);
+  // Move 'c' and 'd' from s1 to s0.
+  updated_conditions.AddAndCondition(ToGlyph('c'), 0);
+  updated_conditions.AddAndCondition(ToGlyph('d'), 0);
+  updated_conditions.AddAndCondition(ToGlyph('k'), 3);
+  updated_conditions.AddAndCondition(ToGlyph('e'), 2);
+  updated_conditions.AddAndCondition(ToGlyph('e'), 3);
+  updated_conditions.AddAndCondition(ToGlyph('f'), 2);
+  updated_conditions.AddAndCondition(ToGlyph('f'), 3);
+  updated_conditions.AddOrCondition(ToGlyph('g'), 3);
+  updated_conditions.AddOrCondition(ToGlyph('g'), 4);
+  updated_conditions.AddOrCondition(ToGlyph('h'), 3);
+  updated_conditions.AddOrCondition(ToGlyph('h'), 4);
+  updated_conditions.AddOrCondition(ToGlyph('j'), 2);
+  updated_conditions.AddOrCondition(ToGlyph('j'), 3);
+
+  ASSERT_TRUE(glyph_groupings_
+                  .GroupGlyphs(*requested_segmentation_info_,
+                               updated_conditions, ToGlyphs({'c', 'd'}), {})
+                  .ok());
+  // Cache was cleared on pre-combination invalidation, so hits did not
+  // increase, and the newly merged condition omits s1.
+  EXPECT_EQ(CombinedOrCacheHits(glyph_groupings_), 1);
+  EXPECT_EQ(CombinedOrCacheSize(glyph_groupings_), 1);
+  ActivationCondition expected_updated =
+      ActivationCondition::or_segments({0, 3, 4}, 0);
+  ASSERT_TRUE(
+      glyph_groupings_.ConditionsAndGlyphs().contains(expected_updated));
+  EXPECT_EQ(glyph_groupings_.ConditionsAndGlyphs().at(expected_updated),
+            ToGlyphs({'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'}));
+}
+
+TEST_F(GlyphGroupingsTest, CombinedOrCacheWithSimplificationAndMove) {
+  ASSERT_TRUE(glyph_groupings_simplification_
+                  .GroupGlyphs(*requested_segmentation_info_,
+                               *glyph_conditions_, glyphs_to_group_, {})
+                  .ok());
+
+  // First combined group under simplification: s0 U (s2 AND s3) -> s0 OR s2.
+  ASSERT_TRUE(glyph_groupings_simplification_
+                  .CombinePatches(ToGlyphs({'a'}), ToGlyphs({'e'}))
+                  .ok());
+  ASSERT_TRUE(glyph_groupings_simplification_
+                  .GroupGlyphs(*requested_segmentation_info_,
+                               *glyph_conditions_, {}, {})
+                  .ok());
+  EXPECT_EQ(CombinedOrCacheSize(glyph_groupings_simplification_), 1);
+  EXPECT_EQ(CombinedOrCacheHits(glyph_groupings_simplification_), 0);
+
+  // Move GlyphGroupings and verify cached pointers into
+  // conditions_and_glyphs_pre_combination_ remain valid and hit on recompute.
+  GlyphGroupings moved = std::move(glyph_groupings_simplification_);
+  ASSERT_TRUE(moved.CombinePatches(ToGlyphs({'c'}), ToGlyphs({'g'})).ok());
+  ASSERT_TRUE(moved
+                  .GroupGlyphs(*requested_segmentation_info_,
+                               *glyph_conditions_, {}, {})
+                  .ok());
+  EXPECT_EQ(CombinedOrCacheSize(moved), 2);
+  EXPECT_EQ(CombinedOrCacheHits(moved), 1);
+  EXPECT_EQ(moved.ConditionsAndGlyphs().at(
+                ActivationCondition::or_segments({0, 2}, 0)),
+            ToGlyphs({'a', 'b', 'e', 'f'}));
+  EXPECT_EQ(moved.ConditionsAndGlyphs().at(
+                ActivationCondition::or_segments({1, 3, 4}, 0)),
+            ToGlyphs({'c', 'd', 'g', 'h'}));
 }
 
 }  // namespace ift::encoder
