@@ -3417,4 +3417,135 @@ TEST_F(CandidateMergeTest,
   EXPECT_DOUBLE_EQ(*merger.AggregateProbability(cond), 0.72 * 0.65);
 }
 
+TEST_F(CandidateMergeTest,
+       ComputePatchMergeDetails_MultiClauseAndSingleClauseParity) {
+  std::vector<Segment> segments = {
+      {{'A'}}, {{'B'}}, {{'C'}}, {{'D'}}, {{'E'}}, {{'F'}},
+  };
+  std::vector<std::pair<Segment, double>> probs = {
+      {{{'A'}}, 0.5}, {{{'B'}}, 0.5}, {{{'C'}}, 0.5},
+      {{{'D'}}, 0.5}, {{{'E'}}, 0.5}, {{{'F'}}, 0.5},
+  };
+
+  auto run_check = [&](ift::config::ConditionAnalysisMode mode) {
+    ClosureGlyphSegmenter segmenter(8, 8, mode, resolver);
+    auto context_or = SegmentationContext::InitializeSegmentationContext(
+        roboto.get(), {}, segments, segmenter.condition_analysis_mode(),
+        segmenter.brotli_quality(), segmenter.init_font_merging_brotli_quality(),
+        resolver);
+    ASSERT_TRUE(context_or.ok()) << context_or.status();
+    std::shared_ptr<SegmentationContext> context = std::move(*context_or);
+
+    Merger merger =
+        *Merger::New(context,
+                     MergeStrategy::CostBased(
+                         ProbabilityProfile(
+                             std::make_shared<MockProbabilityCalculator>(probs)),
+                         75, 1),
+                     all, all);
+
+    glyph_id_t gid_A = *FontHelper::GetNominalGlyph(roboto.get(), 'A');
+    glyph_id_t gid_B = *FontHelper::GetNominalGlyph(roboto.get(), 'B');
+    glyph_id_t gid_C = *FontHelper::GetNominalGlyph(roboto.get(), 'C');
+    glyph_id_t gid_D = *FontHelper::GetNominalGlyph(roboto.get(), 'D');
+    glyph_id_t gid_E = *FontHelper::GetNominalGlyph(roboto.get(), 'E');
+
+    // Set up pre-combination conditions:
+    // gid_A: s0 AND s1 (2 clauses)
+    // gid_B: s2 (1 clause)
+    // gid_C: s3 AND s4 (2 clauses)
+    // gid_D: s5 (1 clause)
+    // gid_E: s0 OR s3 (1 clause, disjunctive)
+    context->glyph_condition_set.InvalidateGlyphInformation(
+        GlyphSet{gid_A, gid_B, gid_C, gid_D, gid_E});
+    context->glyph_condition_set.AddAndCondition(gid_A, 0);
+    context->glyph_condition_set.AddAndCondition(gid_A, 1);
+    context->glyph_condition_set.AddAndCondition(gid_B, 2);
+    context->glyph_condition_set.AddAndCondition(gid_C, 3);
+    context->glyph_condition_set.AddAndCondition(gid_C, 4);
+    context->glyph_condition_set.AddAndCondition(gid_D, 5);
+    context->glyph_condition_set.AddOrCondition(gid_E, 0);
+    context->glyph_condition_set.AddOrCondition(gid_E, 3);
+
+    ASSERT_TRUE(context->glyph_groupings
+                    .GroupGlyphs(context->SegmentationInfo(),
+                                 context->glyph_condition_set,
+                                 {gid_A, gid_B, gid_C, gid_D, gid_E},
+                                 {0, 1, 2, 3, 4, 5})
+                    .ok());
+
+    // Pre-combine {gid_A, gid_B} -> (s0 OR s2) AND (s1 OR s2) (2 clauses in
+    // DEP_GRAPH_ONLY, simplified in DEP_GRAPH_ONLY_WITH_SIMPLIFICATION),
+    // and {gid_C, gid_D} -> (s3 OR s5) AND (s4 OR s5).
+    ASSERT_TRUE(
+        context->glyph_groupings.CombinePatches({gid_A}, {gid_B}).ok());
+    ASSERT_TRUE(
+        context->glyph_groupings.CombinePatches({gid_C}, {gid_D}).ok());
+    ASSERT_TRUE(context->glyph_groupings
+                    .GroupGlyphs(context->SegmentationInfo(),
+                                 context->glyph_condition_set, {}, {})
+                    .ok());
+
+    const ActivationCondition* cond_ab =
+        context->glyph_groupings.GlyphToCondition(gid_A);
+    const ActivationCondition* cond_cd =
+        context->glyph_groupings.GlyphToCondition(gid_C);
+    const ActivationCondition* cond_e =
+        context->glyph_groupings.GlyphToCondition(gid_E);
+    ASSERT_NE(cond_ab, nullptr);
+    ASSERT_NE(cond_cd, nullptr);
+    ASSERT_NE(cond_e, nullptr);
+
+    // Build expected conditions from pre-combination conditions via OrAll.
+    std::vector<const ActivationCondition*> pre_ab_cd = {
+        context->glyph_groupings.GlyphToConditionPrecombination(gid_A),
+        context->glyph_groupings.GlyphToConditionPrecombination(gid_B),
+        context->glyph_groupings.GlyphToConditionPrecombination(gid_C),
+        context->glyph_groupings.GlyphToConditionPrecombination(gid_D),
+    };
+    ActivationCondition expected_ab_cd =
+        *ActivationCondition::OrAll(pre_ab_cd);
+    if (mode == DEP_GRAPH_ONLY_WITH_SIMPLIFICATION) {
+      expected_ab_cd = expected_ab_cd.NonCompositeSuperset();
+    }
+
+    // 1. Multi-clause + multi-clause merge (falls back to OrAll of
+    // pre-combination conditions).
+    auto details_ab_cd =
+        CandidateMerge::ComputePatchMergeDetails(merger, *cond_ab, *cond_cd);
+    ASSERT_TRUE(details_ab_cd.ok()) << details_ab_cd.status();
+    EXPECT_EQ(details_ab_cd->merged_condition, expected_ab_cd);
+    if (mode == DEP_GRAPH_ONLY) {
+      EXPECT_GT(cond_ab->conditions().size(), 1u);
+      EXPECT_GT(cond_cd->conditions().size(), 1u);
+      EXPECT_EQ(details_ab_cd->merged_condition,
+                ActivationCondition::Or(*cond_ab, *cond_cd));
+    }
+
+    // 2. Single-clause + multi-clause fast path (both argument orders).
+    std::vector<const ActivationCondition*> pre_ab_e = {
+        context->glyph_groupings.GlyphToConditionPrecombination(gid_A),
+        context->glyph_groupings.GlyphToConditionPrecombination(gid_B),
+        context->glyph_groupings.GlyphToConditionPrecombination(gid_E),
+    };
+    ActivationCondition expected_ab_e = *ActivationCondition::OrAll(pre_ab_e);
+    if (mode == DEP_GRAPH_ONLY_WITH_SIMPLIFICATION) {
+      expected_ab_e = expected_ab_e.NonCompositeSuperset();
+    }
+
+    auto details_ab_e =
+        CandidateMerge::ComputePatchMergeDetails(merger, *cond_ab, *cond_e);
+    ASSERT_TRUE(details_ab_e.ok()) << details_ab_e.status();
+    EXPECT_EQ(details_ab_e->merged_condition, expected_ab_e);
+
+    auto details_e_ab =
+        CandidateMerge::ComputePatchMergeDetails(merger, *cond_e, *cond_ab);
+    ASSERT_TRUE(details_e_ab.ok()) << details_e_ab.status();
+    EXPECT_EQ(details_e_ab->merged_condition, expected_ab_e);
+  };
+
+  run_check(DEP_GRAPH_ONLY);
+  run_check(DEP_GRAPH_ONLY_WITH_SIMPLIFICATION);
+}
+
 }  // namespace ift::encoder

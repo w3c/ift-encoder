@@ -1015,14 +1015,23 @@ CandidateMerge::ComputePatchMergeDetails(
   GlyphSet merged_glyphs = glyphs_a;
   merged_glyphs.union_set(glyphs_b);
 
+  const bool simplify_combined =
+      merger.Context().GetConditionAnalysisMode() ==
+      config::DEP_GRAPH_ONLY_WITH_SIMPLIFICATION;
   ActivationCondition merged_condition = ActivationCondition::True(0);
-  if (merger.Context().GetConditionAnalysisMode() ==
-      config::DEP_GRAPH_ONLY_WITH_SIMPLIFICATION) {
-    // When computing the new merged condition under simplification utilize the
-    // original pre-combination conditions. Doing it this way avoids applying
-    // simplification multiple times which could result in a different merged
-    // condition (since condition_a and condition_b may already be merged +
-    // simplified).
+  if (!simplify_combined && (condition_a.conditions().size() <= 1 ||
+                             condition_b.conditions().size() <= 1)) {
+    // Without simplification, logical OR on minimal CNF is associative and
+    // commutative. When at least one side has <= 1 clause, direct binary Or is
+    // linear in the number of clauses and avoids scanning pre-combination
+    // conditions.
+    merged_condition = ActivationCondition::Or(condition_a, condition_b);
+  } else {
+    // Under simplification, start from pre-combination conditions to avoid
+    // applying NonCompositeSuperset() multiple times. Without simplification,
+    // when both sides have multiple clauses, OrAll over the pre-combination
+    // conditions avoids the M*N clause blowup of binary Or while producing the
+    // exact same minimal CNF.
     flat_hash_set<const ActivationCondition*> original_conditions;
     for (glyph_id_t g : merged_glyphs) {
       const ActivationCondition* condition =
@@ -1042,13 +1051,10 @@ CandidateMerge::ComputePatchMergeDetails(
     std::vector<const ActivationCondition*> cond_ptrs(
         original_conditions.begin(), original_conditions.end());
     merged_condition = TRY(ActivationCondition::OrAll(cond_ptrs));
-    // Merged condition will be simplified, so do the same here.
-    merged_condition = merged_condition.NonCompositeSuperset();
-  } else {
-    // Without simplification, logical OR on minimal CNF is associative and
-    // commutative, so Or(condition_a, condition_b) is identical to OrAll over
-    // the pre-combination conditions of all glyphs in merged_glyphs.
-    merged_condition = ActivationCondition::Or(condition_a, condition_b);
+    if (simplify_combined) {
+      // Merged condition will be simplified, so do the same here.
+      merged_condition = merged_condition.NonCompositeSuperset();
+    }
   }
 
   GlyphSet existing_glyphs;
