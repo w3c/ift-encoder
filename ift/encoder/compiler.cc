@@ -111,10 +111,11 @@ StatusOr<FontData> Compiler::FullyExpandedSubset(
 std::vector<SubsetDefinition> Compiler::RemainingSubsets(
     const SubsetDefinition& node_subset) const {
   std::vector<SubsetDefinition> remaining_subsets;
+  absl::flat_hash_set<SubsetDefinition> seen;
   for (const auto& s : extension_subsets_) {
     SubsetDefinition filtered = s;
     filtered.Subtract(node_subset);
-    if (filtered.Empty()) {
+    if (filtered.Empty() || !seen.insert(filtered).second) {
       continue;
     }
 
@@ -184,12 +185,19 @@ std::vector<Compiler::Edge> Compiler::OutgoingEdgesWithMaxDepth(
   }
 
   if (choose != jump_ahead_ && remaining_subsets.size() >= max_depth_ - depth) {
-    // Lastly if jump ahead can reach the max depth then we should include a jump to add all remaining subsets.
-    edges.push_back(Edge{ RemainingSubsetDefinition(node_subset) });
+    // Lastly if jump ahead can reach the max depth then we should include a
+    // jump to add all remaining subsets.
+    Edge all_edge{RemainingSubsetDefinition(node_subset)};
+    if (std::find(edges.begin(), edges.end(), all_edge) == edges.end()) {
+      edges.push_back(std::move(all_edge));
+    }
   }
 
   if (include_all_segment_patches_ && !all_is_reachable) {
-    edges.push_back(Edge{ RemainingSubsetDefinition(node_subset) });
+    Edge all_edge{RemainingSubsetDefinition(node_subset)};
+    if (std::find(edges.begin(), edges.end(), all_edge) == edges.end()) {
+      edges.push_back(std::move(all_edge));
+    }
   }
 
   return edges;

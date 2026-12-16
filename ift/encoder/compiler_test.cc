@@ -1657,4 +1657,68 @@ TEST_F(CompilerTest, MixedMode_StripsUnrecognizedTables) {
             hb_face_get_glyph_count(input_face.get()));
 }
 
+TEST_F(CompilerTest, DuplicateNonGlyphDataSegments) {
+  Compiler compiler;
+  auto face = font.face();
+  compiler.SetFace(face.get());
+  compiler.SetWoff2Encode(false);
+
+  ASSERT_TRUE(compiler.SetInitSubset(IntSet{'a'}).ok());
+  compiler.AddNonGlyphDataSegment(IntSet{'b', 'c'});
+  compiler.AddNonGlyphDataSegment(IntSet{'b', 'c'});
+  compiler.AddNonGlyphDataSegment(IntSet{'d'});
+
+  auto encoding = compiler.Compile();
+  ASSERT_TRUE(encoding.ok()) << encoding.status();
+
+  auto extended =
+      ift::client::ExtendWithDesignSpace(*encoding, IntSet{'b', 'd'}, {}, {});
+  ASSERT_TRUE(extended.ok()) << extended.status();
+}
+
+TEST_F(CompilerTest, OverlappingNonGlyphSegmentsCollapseToDuplicate) {
+  Compiler compiler;
+  auto face = font.face();
+  compiler.SetFace(face.get());
+  compiler.SetWoff2Encode(false);
+  compiler.SetJumpAhead(2);
+  compiler.SetUsePrefetchLists(true);
+
+  ASSERT_TRUE(compiler.SetInitSubset(IntSet{'a'}).ok());
+  // After applying {'c', 'd'}, both {'b', 'c'} and {'b', 'd'} reduce to {'b'}.
+  compiler.AddNonGlyphDataSegment(IntSet{'b', 'c'});
+  compiler.AddNonGlyphDataSegment(IntSet{'b', 'd'});
+  compiler.AddNonGlyphDataSegment(IntSet{'c', 'd'});
+
+  auto encoding = compiler.Compile();
+  ASSERT_TRUE(encoding.ok()) << encoding.status();
+
+  auto extended =
+      ift::client::ExtendWithDesignSpace(*encoding, IntSet{'b', 'c', 'd'}, {},
+                                         {});
+  ASSERT_TRUE(extended.ok()) << extended.status();
+}
+
+TEST_F(CompilerTest, OverlappingSupersetSegmentWithIncludeAll) {
+  Compiler compiler;
+  auto face = font.face();
+  compiler.SetFace(face.get());
+  compiler.SetWoff2Encode(false);
+  compiler.SetIncludeAllSegmentPatches(true);
+  compiler.SetMaxDepth(2);
+
+  ASSERT_TRUE(compiler.SetInitSubset(IntSet{'a'}).ok());
+  // RemainingSubsetDefinition({'a'}) equals {'b', 'c'}, matching the second
+  // segment directly.
+  compiler.AddNonGlyphDataSegment(IntSet{'b'});
+  compiler.AddNonGlyphDataSegment(IntSet{'b', 'c'});
+
+  auto encoding = compiler.Compile();
+  ASSERT_TRUE(encoding.ok()) << encoding.status();
+
+  auto extended =
+      ift::client::ExtendWithDesignSpace(*encoding, IntSet{'b', 'c'}, {}, {});
+  ASSERT_TRUE(extended.ok()) << extended.status();
+}
+
 }  // namespace ift::encoder
