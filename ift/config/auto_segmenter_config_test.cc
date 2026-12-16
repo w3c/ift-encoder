@@ -127,6 +127,8 @@ static std::optional<ift::common::CodepointSet> GetSegmentIds(
 }
 
 const ScriptGroup kCyrillic = {"Cyrillic", {"Script_cyrillic.riegeli"}};
+const ScriptGroup kCyrillicGreek = {
+    "Cyrillic+Greek", {"Script_cyrillic.riegeli", "Script_greek.riegeli"}};
 const ScriptGroup kGreek = {"Greek", {"Script_greek.riegeli"}};
 const ScriptGroup kSymbols = {"Symbols", {"Script_symbols.riegeli"}};
 const ScriptGroup kLatin = {"Latin", {"Script_latin.riegeli"}};
@@ -154,10 +156,12 @@ const ScriptGroup kCJKWithoutJapanese = {
      "Script_chinese-traditional.riegeli@*", "Script_korean.riegeli@*"}};
 const ScriptGroup kLanguageZhHans = {"Language_zh-Hans",
                                      {"Language_zh-Hans.riegeli@*"}};
-const ScriptGroup kCJKWithoutZhHans = {
-    "Chinese-traditional+Japanese+Korean",
-    {"Script_chinese-traditional.riegeli@*", "Script_japanese.riegeli@*",
-     "Script_korean.riegeli@*"}};
+const ScriptGroup kRemainingWithoutZhHans = {
+    "Chinese-traditional+Cyrillic+Emoji+Japanese+Korean+Latin+Symbols",
+    {"Script_chinese-traditional.riegeli@*", "Script_cyrillic.riegeli",
+     "Script_emoji.riegeli", "Script_japanese.riegeli@*",
+     "Script_korean.riegeli@*", "Script_latin.riegeli",
+     "Script_symbols.riegeli"}};
 const ScriptGroup kUnifiedCJK = {"CJK", {"Script_CJK.riegeli@*"}};
 
 TEST_F(AutoSegmenterConfigTest, Roboto_UnspecifiedPrimary) {
@@ -284,7 +288,7 @@ TEST_F(AutoSegmenterConfigTest, Roboto_LanguageFr) {
                                                        "Language_fr");
   ASSERT_TRUE(config_or.ok()) << config_or.status();
   EXPECT_THAT(GetScripts(*config_or),
-              UnorderedElementsAre(kLanguageFr, kSymbols, kCyrillic, kGreek,
+              UnorderedElementsAre(kLanguageFr, kSymbols, kCyrillicGreek,
                                    kFallback));
   EXPECT_THAT(GetScriptsWithInitialMergeThreshold(*config_or),
               UnorderedElementsAre("Language_fr.riegeli"));
@@ -370,9 +374,8 @@ TEST_F(AutoSegmenterConfigTest, NotoSansJP_LanguageZhHans) {
       cjk_face_.get(), *resolver, "Language_zh-Hans");
   ASSERT_TRUE(config_or.ok()) << config_or.status();
   EXPECT_THAT(GetScripts(*config_or),
-              UnorderedElementsAre(kEmojiLatinAndSymbols, kGreek, kCyrillic,
-                                   kLanguageZhHans, kCJKWithoutZhHans,
-                                   kFallback));
+              UnorderedElementsAre(kGreek, kLanguageZhHans,
+                                   kRemainingWithoutZhHans, kFallback));
   EXPECT_THAT(GetScriptsWithInitialMergeThreshold(*config_or),
               UnorderedElementsAre("Language_zh-Hans.riegeli@*"));
 
@@ -381,7 +384,7 @@ TEST_F(AutoSegmenterConfigTest, NotoSansJP_LanguageZhHans) {
 
   EXPECT_FALSE(GetSegmentIds(*config_or, kLanguageZhHans.first).has_value());
 
-  auto covered = GetSegmentIds(*config_or, kCJKWithoutZhHans.first);
+  auto covered = GetSegmentIds(*config_or, kRemainingWithoutZhHans.first);
   ASSERT_TRUE(covered.has_value());
   EXPECT_FALSE(covered->empty());
   EXPECT_FALSE(
@@ -517,7 +520,7 @@ TEST_F(AutoSegmenterConfigTest, Roboto_FullFileName_Language) {
   auto config_or = AutoSegmenterConfig::GenerateConfig(face_.get(), *resolver,
                                                        "Language_fr.riegeli");
   EXPECT_THAT(GetScripts(*config_or),
-              UnorderedElementsAre(kLanguageFr, kSymbols, kCyrillic, kGreek,
+              UnorderedElementsAre(kLanguageFr, kSymbols, kCyrillicGreek,
                                    kFallback));
   EXPECT_THAT(GetScriptsWithInitialMergeThreshold(*config_or),
               UnorderedElementsAre("Language_fr.riegeli"));
@@ -1222,11 +1225,12 @@ TEST_F(AutoSegmenterConfigTest,
       0x0401,
       0x0402,
       0x0403,
-      // Ungrouped (not in any script's frequency data): 0x0485 triggers
-      // dotlessi with 'i' just like 0x0300, so the simplified condition for
-      // dotlessi is s_latin AND (s_latin OR s_0485) -> s_latin, masking the
-      // interaction between 0x0485 and Latin.
-      0x0485,
+      // Ungrouped (only in fallback.riegeli, which has 1 codepoint so is not
+      // detected as a script): 0x030f triggers dotlessi with 'i' just like
+      // 0x0300, so the simplified condition for dotlessi is
+      // s_latin AND (s_latin OR s_030f) -> s_latin, masking the interaction
+      // between 0x030f and Latin.
+      0x030f,
       // Non-interacting ungrouped codepoint (stays separate / fallback)
       0x2202,
   };
@@ -1244,7 +1248,7 @@ TEST_F(AutoSegmenterConfigTest,
 
   auto latin_covered = GetSegmentIds(*config_or, kLatin.first);
   ASSERT_TRUE(latin_covered.has_value());
-  EXPECT_EQ(*latin_covered, CodepointSet({'b', 'c', 'i', 0x0300, 0x0485}));
+  EXPECT_EQ(*latin_covered, CodepointSet({'b', 'c', 'i', 0x0300, 0x030f}));
   EXPECT_FALSE(GetSegmentIds(*config_or, kCyrillic.first).has_value());
 }
 

@@ -167,7 +167,7 @@ TEST_F(LoadCodepointsTest, LoadBuiltInFrequencies) {
 
   EXPECT_EQ(result->ProbabilityFor(0x20, 0x20), 1.0);
   EXPECT_LT(result->ProbabilityFor(0x20, 'Z'), 1.0);
-  EXPECT_EQ(result->CoveredCodepoints().size(), 1363);
+  EXPECT_EQ(result->CoveredCodepoints().size(), 1413);
 }
 
 TEST_F(LoadCodepointsTest, BuiltInFrequenciesList) {
