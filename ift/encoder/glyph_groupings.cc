@@ -25,6 +25,7 @@ using ift::common::SegmentSet;
 namespace ift::encoder {
 
 void GlyphGroupings::InvalidateGlyphInformation(uint32_t gid) {
+  combined_or_cache_.clear();
   std::optional<ActivationCondition> post_combination_condition_or =
       conditions_and_glyphs_.Invalidate(gid);
   std::optional<ActivationCondition> pre_combination_condition_or =
@@ -216,6 +217,7 @@ Status GlyphGroupings::RecomputeCombinedConditions() {
   }
 
   if (affected_conditions.empty()) {
+    combined_or_cache_.clear();
     combined_patches_dirty_ = false;
     return absl::OkStatus();
   }
@@ -263,13 +265,27 @@ Status GlyphGroupings::RecomputeCombinedConditions() {
 
   flat_hash_map<glyph_id_t, ActivationCondition> merged_conditions;
   merged_conditions.reserve(conditions_to_merge.size());
-  for (const auto& [rep, conds] : conditions_to_merge) {
+  flat_hash_map<std::vector<const ActivationCondition*>, ActivationCondition>
+      next_combined_or_cache;
+  next_combined_or_cache.reserve(conditions_to_merge.size());
+  for (auto& [rep, conds] : conditions_to_merge) {
+    auto cache_it = combined_or_cache_.find(conds);
+    if (cache_it != combined_or_cache_.end()) {
+      ++combined_or_cache_hits_;
+      const ActivationCondition& cached = cache_it->second;
+      merged_conditions.insert({rep, cached});
+      next_combined_or_cache.emplace(std::move(conds), cached);
+      continue;
+    }
+
     ActivationCondition merged = TRY(ActivationCondition::OrAll(conds));
     if (simplify_combined_) {
       merged = merged.NonCompositeSuperset();
     }
+    next_combined_or_cache.emplace(std::move(conds), merged);
     merged_conditions.insert({rep, std::move(merged)});
   }
+  combined_or_cache_ = std::move(next_combined_or_cache);
 
   // Add the new combined conditions.
   for (const auto& [rep, condition] : merged_conditions) {
