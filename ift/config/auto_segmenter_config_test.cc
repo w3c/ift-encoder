@@ -176,7 +176,7 @@ TEST_F(AutoSegmenterConfigTest, Roboto_UnspecifiedPrimary) {
   std::string config_string;
   TextFormat::PrintToString(*config_or, &config_string);
   ASSERT_EQ(config_string, R"(brotli_quality: 11
-brotli_quality_for_initial_font_merging: 9
+brotli_quality_for_initial_font_merging: 11
 base_heuristic_config {
   min_patch_size: 2500
   max_patch_size: 20000
@@ -197,7 +197,7 @@ preprocess_merging_group_size_for_ungrouped: 12
 merge_groups {
   name: "Cyrillic"
   preprocess_merging_group_size: 4
-  preprocess_merging_probability_threshold: 0.005
+  preprocess_merging_probability_threshold: 0.0005
   cost_config {
     frequency_data {
       built_in_freq_data_name: "Script_cyrillic.riegeli"
@@ -208,7 +208,7 @@ merge_groups {
 merge_groups {
   name: "Greek"
   preprocess_merging_group_size: 4
-  preprocess_merging_probability_threshold: 0.005
+  preprocess_merging_probability_threshold: 0.0005
   cost_config {
     frequency_data {
       built_in_freq_data_name: "Script_greek.riegeli"
@@ -219,20 +219,20 @@ merge_groups {
 merge_groups {
   name: "Latin"
   preprocess_merging_group_size: 4
-  preprocess_merging_probability_threshold: 0.005
+  preprocess_merging_probability_threshold: 0.0005
   cost_config {
     frequency_data {
       built_in_freq_data_name: "Script_latin.riegeli"
       use_bigrams: true
       initial_font_merge_threshold: -160
-      initial_font_merge_probability_threshold: 0.3
+      initial_font_merge_probability_threshold: 0.25
     }
   }
 }
 merge_groups {
   name: "Symbols"
   preprocess_merging_group_size: 4
-  preprocess_merging_probability_threshold: 0.005
+  preprocess_merging_probability_threshold: 0.0005
   cost_config {
     frequency_data {
       built_in_freq_data_name: "Script_symbols.riegeli"
@@ -243,7 +243,7 @@ merge_groups {
 merge_groups {
   name: "Fallback"
   preprocess_merging_group_size: 4
-  preprocess_merging_probability_threshold: 0.005
+  preprocess_merging_probability_threshold: 0.0005
   cost_config {
     frequency_data {
       built_in_freq_data_name: "fallback.riegeli"
@@ -560,6 +560,17 @@ UnmappedGlyphHandling GetUnmappedGlyphHandling(const SegmenterConfig& config) {
   return config.unmapped_glyph_handling();
 }
 #pragma GCC diagnostic pop
+
+TEST_F(AutoSegmenterConfigTest, AutoPickQualityThresholds) {
+  EXPECT_EQ(AutoPickQualityLevel(1), 7);
+  EXPECT_EQ(AutoPickQualityLevel(3200), 7);
+  EXPECT_EQ(AutoPickQualityLevel(3201), 6);
+  EXPECT_EQ(AutoPickQualityLevel(3500), 6);
+  EXPECT_EQ(AutoPickQualityLevel(3501), 5);
+  EXPECT_EQ(AutoPickQualityLevel(10200), 5);
+  EXPECT_EQ(AutoPickQualityLevel(10201), 2);
+  EXPECT_EQ(AutoPickQualityLevel(50000), 2);
+}
 
 TEST_F(AutoSegmenterConfigTest, QualityLevelForcing) {
   auto config_or = AutoSegmenterConfig::GenerateConfig(face_.get(), *resolver,
