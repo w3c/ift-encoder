@@ -1721,4 +1721,75 @@ TEST_F(CompilerTest, OverlappingSupersetSegmentWithIncludeAll) {
   ASSERT_TRUE(extended.ok()) << extended.status();
 }
 
+TEST_F(CompilerTest, OverlappingNonGlyphSegmentsCollapseAtMaxDepth) {
+  Compiler compiler;
+  auto face = full_font.face();
+  compiler.SetFace(face.get());
+  compiler.SetWoff2Encode(false);
+  compiler.SetMaxDepth(2);
+
+  ASSERT_TRUE(compiler.SetInitSubset(IntSet{'a'}).ok());
+  // After applying {'c', 'd'}, both {'b', 'c'} and {'b', 'd'} collapse to {'b'},
+  // shrinking remaining subsets from 4 to 2 (depth == max_depth == 2) while
+  // {'b'} and {'e'} remain.
+  compiler.AddNonGlyphDataSegment(IntSet{'b', 'c'});
+  compiler.AddNonGlyphDataSegment(IntSet{'b', 'd'});
+  compiler.AddNonGlyphDataSegment(IntSet{'c', 'd'});
+  compiler.AddNonGlyphDataSegment(IntSet{'e'});
+
+  auto encoding = compiler.Compile();
+  ASSERT_TRUE(encoding.ok()) << encoding.status();
+
+  graph g;
+  auto sc = ToGraph(*encoding, g);
+  ASSERT_TRUE(sc.ok()) << sc;
+
+  graph expected{
+      {"a", {"abc", "abd", "acd", "ae"}},
+      {"abc", {"abcde"}},
+      {"abd", {"abcde"}},
+      {"acd", {"abcde"}},
+      {"ae", {"abcde"}},
+      {"abcde", {}},
+  };
+  ASSERT_EQ(g, expected);
+}
+
+TEST_F(CompilerTest, OverlappingNonGlyphSegmentsCollapsePastMaxDepth) {
+  Compiler compiler;
+  auto face = full_font.face();
+  compiler.SetFace(face.get());
+  compiler.SetWoff2Encode(false);
+  compiler.SetMaxDepth(2);
+  compiler.SetIncludeAllSegmentPatches(false);
+
+  ASSERT_TRUE(compiler.SetInitSubset(IntSet{'a'}).ok());
+  // After applying {'c', 'd', 'f'}, {'b', 'c'}, {'b', 'd'}, and {'b', 'f'} all
+  // collapse to {'b'}, shrinking remaining subsets from 5 to 2 (depth == 3 >
+  // max_depth == 2) while {'b'} and {'e'} remain.
+  compiler.AddNonGlyphDataSegment(IntSet{'b', 'c'});
+  compiler.AddNonGlyphDataSegment(IntSet{'b', 'd'});
+  compiler.AddNonGlyphDataSegment(IntSet{'b', 'f'});
+  compiler.AddNonGlyphDataSegment(IntSet{'c', 'd', 'f'});
+  compiler.AddNonGlyphDataSegment(IntSet{'e'});
+
+  auto encoding = compiler.Compile();
+  ASSERT_TRUE(encoding.ok()) << encoding.status();
+
+  graph g;
+  auto sc = ToGraph(*encoding, g);
+  ASSERT_TRUE(sc.ok()) << sc;
+
+  graph expected{
+      {"a", {"abc", "abd", "abf", "acdf", "ae"}},
+      {"abc", {"abcdef"}},
+      {"abd", {"abcdef"}},
+      {"abf", {"abcdef"}},
+      {"acdf", {"abcdef"}},
+      {"ae", {"abcdef"}},
+      {"abcdef", {}},
+  };
+  ASSERT_EQ(g, expected);
+}
+
 }  // namespace ift::encoder
