@@ -562,14 +562,89 @@ UnmappedGlyphHandling GetUnmappedGlyphHandling(const SegmenterConfig& config) {
 #pragma GCC diagnostic pop
 
 TEST_F(AutoSegmenterConfigTest, AutoPickQualityThresholds) {
-  EXPECT_EQ(AutoPickQualityLevel(1), 7);
-  EXPECT_EQ(AutoPickQualityLevel(3200), 7);
-  EXPECT_EQ(AutoPickQualityLevel(3201), 6);
-  EXPECT_EQ(AutoPickQualityLevel(3500), 6);
-  EXPECT_EQ(AutoPickQualityLevel(3501), 5);
-  EXPECT_EQ(AutoPickQualityLevel(10200), 5);
-  EXPECT_EQ(AutoPickQualityLevel(10201), 2);
-  EXPECT_EQ(AutoPickQualityLevel(50000), 2);
+  EXPECT_EQ(AutoPickQualityLevel(1, IFT), 7);
+  EXPECT_EQ(AutoPickQualityLevel(3200, IFT), 7);
+  EXPECT_EQ(AutoPickQualityLevel(3201, IFT), 6);
+  EXPECT_EQ(AutoPickQualityLevel(3500, IFT), 6);
+  EXPECT_EQ(AutoPickQualityLevel(3501, IFT), 5);
+  EXPECT_EQ(AutoPickQualityLevel(10200, IFT), 5);
+  EXPECT_EQ(AutoPickQualityLevel(10201, IFT), 2);
+  EXPECT_EQ(AutoPickQualityLevel(50000, IFT), 2);
+
+  EXPECT_EQ(AutoPickQualityLevel(1, UNICODE_RANGE), 7);
+  EXPECT_EQ(AutoPickQualityLevel(3200, UNICODE_RANGE), 7);
+  EXPECT_EQ(AutoPickQualityLevel(3201, UNICODE_RANGE), 5);
+  EXPECT_EQ(AutoPickQualityLevel(3400, UNICODE_RANGE), 5);
+  EXPECT_EQ(AutoPickQualityLevel(3401, UNICODE_RANGE), 4);
+  EXPECT_EQ(AutoPickQualityLevel(3800, UNICODE_RANGE), 4);
+  EXPECT_EQ(AutoPickQualityLevel(3801, UNICODE_RANGE), 3);
+  EXPECT_EQ(AutoPickQualityLevel(17200, UNICODE_RANGE), 3);
+  EXPECT_EQ(AutoPickQualityLevel(17201, UNICODE_RANGE), 2);
+  EXPECT_EQ(AutoPickQualityLevel(50000, UNICODE_RANGE), 2);
+}
+
+TEST_F(AutoSegmenterConfigTest, AutoPickQualityByTargetMode) {
+  ASSERT_TRUE(cjk_face_) << "NotoSansJP-Regular.ttf not found";
+  auto freq_list = BuiltInFrequenciesList(*resolver);
+  ASSERT_TRUE(freq_list.ok()) << freq_list.status();
+
+  // Build a 5,000-codepoint subset of NotoSansJP (covered by Japanese
+  // frequency data, with layout features stripped so closure analysis stays
+  // fast in unoptimized builds):
+  // - Standard IFT mode auto-picks quality 5 ((3,500, 10,200]).
+  // - UNICODE_RANGE mode auto-picks quality 3 ((3,800, 17,200]).
+  CodepointSet japanese_in_font = freq_list->at("Script_japanese.riegeli@*");
+  japanese_in_font.intersect(FontHelper::ToCodepointsSet(cjk_face_.get()));
+  ASSERT_GE(japanese_in_font.size(), 5000u);
+
+  hb_subset_input_t* input = hb_subset_input_create_or_fail();
+  ASSERT_TRUE(input);
+  uint32_t count = 0;
+  for (hb_codepoint_t cp : japanese_in_font) {
+    hb_set_add(hb_subset_input_unicode_set(input), cp);
+    if (++count == 5000) {
+      break;
+    }
+  }
+  hb_set_clear(
+      hb_subset_input_set(input, HB_SUBSET_SETS_LAYOUT_FEATURE_TAG));
+  hb_face_unique_ptr subset_face =
+      make_hb_face(hb_subset_or_fail(cjk_face_.get(), input));
+  hb_subset_input_destroy(input);
+  ASSERT_EQ(FontHelper::ToCodepointsSet(subset_face.get()).size(), 5000u);
+
+  auto ift_config = AutoSegmenterConfig::GenerateConfig(
+      subset_face.get(), *resolver, std::nullopt, std::nullopt, IFT);
+  ASSERT_TRUE(ift_config.ok()) << ift_config.status();
+  EXPECT_EQ(ift_config->brotli_quality(), 9);
+  EXPECT_EQ(ift_config->base_cost_config().optimization_cutoff_fraction(),
+            0.01);
+  EXPECT_THAT(GetUseBigrams(*ift_config), Each(true));
+  for (const auto& mg : ift_config->merge_groups()) {
+    EXPECT_EQ(mg.preprocess_merging_probability_threshold(), 0.01);
+  }
+
+  auto ur_config = AutoSegmenterConfig::GenerateConfig(
+      subset_face.get(), *resolver, std::nullopt, std::nullopt, UNICODE_RANGE);
+  ASSERT_TRUE(ur_config.ok()) << ur_config.status();
+  EXPECT_EQ(ur_config->brotli_quality(), 0);
+  EXPECT_EQ(ur_config->base_cost_config().optimization_cutoff_fraction(), 0.03);
+  EXPECT_THAT(GetUseBigrams(*ur_config), Each(true));
+  for (const auto& mg : ur_config->merge_groups()) {
+    EXPECT_EQ(mg.preprocess_merging_probability_threshold(), 0.03);
+  }
+
+  // Explicit quality override still takes precedence over target-mode auto-pick.
+  auto ur_override = AutoSegmenterConfig::GenerateConfig(
+      subset_face.get(), *resolver, std::nullopt, 5, UNICODE_RANGE);
+  ASSERT_TRUE(ur_override.ok()) << ur_override.status();
+  EXPECT_EQ(ur_override->brotli_quality(), 9);
+  EXPECT_EQ(ur_override->base_cost_config().optimization_cutoff_fraction(),
+            0.01);
+  EXPECT_THAT(GetUseBigrams(*ur_override), Each(true));
+  for (const auto& mg : ur_override->merge_groups()) {
+    EXPECT_EQ(mg.preprocess_merging_probability_threshold(), 0.01);
+  }
 }
 
 TEST_F(AutoSegmenterConfigTest, QualityLevelForcing) {

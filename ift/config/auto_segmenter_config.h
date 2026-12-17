@@ -73,7 +73,8 @@ class AutoSegmenterConfig {
   static void ConfigureMaxDepth(uint32_t num_segments,
                                 SegmentationPlan& base_plan);
 
-  static int AutoPickQualityLevel(uint32_t codepoint_count);
+  static int AutoPickQualityLevel(uint32_t codepoint_count,
+                                  TargetMode target_mode = IFT);
 };
 
 }  // namespace ift::config
