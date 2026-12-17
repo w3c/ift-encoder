@@ -165,7 +165,9 @@ std::vector<Compiler::Edge> Compiler::OutgoingEdgesWithMaxDepth(
 
   // The init font node is considered depth 0, one subset added is depth 1, and so on.
   size_t depth =
-      context.initial_remaining_subsets_count_ - remaining_subsets.size();
+      context.initial_remaining_subsets_count_ > remaining_subsets.size()
+          ? context.initial_remaining_subsets_count_ - remaining_subsets.size()
+          : 0;
 
   size_t final_depth = context.initial_remaining_subsets_count_;
   if (max_depth_ > 0 && max_depth_ < final_depth) {
@@ -177,14 +179,15 @@ std::vector<Compiler::Edge> Compiler::OutgoingEdgesWithMaxDepth(
   // Jump ahead needs to be restricted to jump to at most the second last depth
   uint32_t choose = jump_ahead_;
   if (depth_is_limited && depth + choose >= max_depth_) {
-    choose = max_depth_ - 1 - depth;
+    choose = (depth + 1 < max_depth_) ? (max_depth_ - 1 - depth) : 0;
   }
 
   if (choose > 0) {
     edges = OutgoingEdges(node_subset, choose);
   }
 
-  if (choose != jump_ahead_ && remaining_subsets.size() >= max_depth_ - depth) {
+  if (choose != jump_ahead_ &&
+      (depth >= max_depth_ || remaining_subsets.size() >= max_depth_ - depth)) {
     // Lastly if jump ahead can reach the max depth then we should include a
     // jump to add all remaining subsets.
     Edge all_edge{RemainingSubsetDefinition(node_subset)};
